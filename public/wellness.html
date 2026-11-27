@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<!-- wellness tracker: logged in students add, edit and delete their daily check-ins -->
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Wellness tracker | PantherWell</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+
+<body>
+
+  <header class="site-header">
+    <a class="brand" href="index.html">PantherWell</a>
+
+    <nav class="nav" aria-label="Main">
+      <a href="index.html">Home</a>
+      <a href="appointments.html">Find a therapist</a>
+      <a href="wellness.html" aria-current="page">Wellness tracker</a>
+    </nav>
+
+    <!-- script.js looks for this id, so please do not rename it -->
+    <button id="theme_toggler" class="toggle-btn" type="button" aria-pressed="false">
+      Switch to dark theme
+    </button>
+  </header>
+
+  <main>
+    <section class="page-intro">
+      <h1>Wellness tracker</h1>
+      <p class="muted">
+        Log your sleep, exercise, meditation and stress once a day.
+        Only you can see these entries.
+      </p>
+    </section>
+
+    <!-- summary numbers, filled in by wellness.js -->
+    <section class="stats" aria-label="Summary of your last 7 logs">
+      <div class="stat"><span class="stat-label">Wellness score (last 7)</span><span id="stat_score" class="stat-value">-</span></div>
+      <div class="stat"><span class="stat-label">Average sleep</span><span id="stat_sleep" class="stat-value">-</span></div>
+      <div class="stat"><span class="stat-label">Average exercise</span><span id="stat_exercise" class="stat-value">-</span></div>
+      <div class="stat"><span class="stat-label">Average stress</span><span id="stat_stress" class="stat-value">-</span></div>
+    </section>
+
+    <!-- one bar per day, taller bar means a better score -->
+    <section class="panel trend-panel" aria-labelledby="trend_title">
+      <h2 id="trend_title">Score trend</h2>
+      <div id="trend" class="trend"></div>
+    </section>
+
+    <div class="layout">
+
+      <!-- left side: the form for adding a log, also used for editing one -->
+      <aside class="sidebar">
+        <form id="log_form" class="panel" novalidate>
+          <h2 id="form_title">Add today's check-in</h2>
+
+          <label class="field">
+            <span>Date</span>
+            <input type="date" name="log_date" required>
+          </label>
+
+          <label class="field">
+            <span>Sleep (hours)</span>
+            <input type="number" name="sleep_hours" min="0" max="24" step="0.5" required>
+          </label>
+
+          <label class="field">
+            <span>Exercise (minutes)</span>
+            <input type="number" name="exercise_minutes" min="0" max="1440" step="1" value="0" required>
+          </label>
+
+          <label class="field">
+            <span>Meditation (minutes)</span>
+            <input type="number" name="meditation_minutes" min="0" max="1440" step="1" value="0" required>
+          </label>
+
+          <label class="field">
+            <span>Stress level: <output id="stress_out">5</output> out of 10</span>
+            <input type="range" name="stress_level" min="1" max="10" step="1" value="5">
+          </label>
+
+          <label class="field">
+            <span>Notes (optional)</span>
+            <textarea name="notes" rows="3" maxlength="500" placeholder="How did today feel?"></textarea>
+          </label>
+
+          <p id="form_error" class="error" role="alert"></p>
+
+          <div class="form-actions">
+            <button id="save_btn" class="primary-btn" type="submit">Save check-in</button>
+            <!-- only shown while editing -->
+            <button id="cancel_edit" class="toggle-btn" type="button" hidden>Cancel edit</button>
+          </div>
+        </form>
+      </aside>
+
+      <!-- right side: every log the student has saved -->
+      <section aria-labelledby="logs_title">
+        <h2 id="logs_title" class="results-title">Your logs</h2>
+        <p id="log_count" class="muted" aria-live="polite"></p>
+        <div id="logs"></div>
+        <p id="empty_logs" class="empty" hidden>
+          No logs yet. Add your first check-in with the form.
+        </p>
+      </section>
+    </div>
+  </main>
+
+  <!-- small message that pops up after saving or deleting -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <footer class="site-footer">
+    <p>If you are in crisis, call or text 988 (Suicide and Crisis Lifeline). In an emergency, call 911.</p>
+  </footer>
+
+  <!-- script.js handles the theme and nav, wellness.js handles the tracker -->
+  <script src="script.js"></script>
+  <script src="wellness.js"></script>
+</body>
+</html>

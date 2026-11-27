@@ -37,6 +37,11 @@
   box-sizing: border-box;
 }
 
+/* the hidden attribute should always hide, even on buttons that set display */
+[hidden] {
+  display: none !important;
+}
+
 body {
   margin: 0;
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -498,12 +503,14 @@ legend {
   background: var(--accent);
   border-radius: 8px;
   box-shadow: var(--shadow);
-  transition: transform 0.3s ease;
+  visibility: hidden; /* fully hidden, not just pushed below the screen */
+  transition: transform 0.3s ease, visibility 0.3s;
   z-index: 10;
 }
 
 .toast.show {
   transform: translate(-50%, 0);
+  visibility: visible;
 }
 
 /* ---------- footer ---------- */
@@ -554,4 +561,193 @@ legend {
   .nav .greeting {
     margin-left: 0;
   }
+}
+
+/* ---------- wellness tracker page ---------- */
+/* textareas look like the other inputs */
+.field textarea {
+  width: 100%;
+  font: inherit;
+  padding: 0.5rem;
+  color: var(--text-color);
+  background: var(--body-bg);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  resize: vertical;
+}
+
+/* the slider does not need the box styling the other inputs get */
+.field input[type="range"] {
+  padding: 0;
+  border: none;
+  background: none;
+  accent-color: var(--accent);
+}
+
+textarea:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* the four summary numbers along the top */
+.stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+}
+
+.stat {
+  display: flex;
+  flex-direction: column;
+  padding: 1rem 1.25rem;
+  background: var(--surface-bg);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+}
+
+.stat-label {
+  font-size: 0.85rem;
+  color: var(--muted-text);
+}
+
+.stat-value {
+  font-family: Georgia, serif;
+  font-size: 1.6rem;
+  font-weight: bold;
+}
+
+/* score trend: a row of bars, each one is a day */
+.trend-panel {
+  margin-bottom: 2rem;
+}
+
+.trend {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.5rem;
+  overflow-x: auto;
+  padding-bottom: 0.25rem;
+}
+
+/* each day is a column: score on top, the bar, then the date */
+.trend-bar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex: 1 0 36px;
+  max-width: 60px;
+}
+
+/* the track has a fixed height so a score of 50 really is half as tall as 100 */
+.trend-track {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  width: 100%;
+  height: 125px; /* 100px for the tallest bar plus room for its number */
+  border-bottom: 1px solid var(--border-color);
+}
+
+.trend-fill {
+  width: 100%;
+  min-height: 3px;
+  background: var(--accent);
+  border-radius: 4px 4px 0 0;
+}
+
+.trend-num {
+  font-size: 0.8rem;
+}
+
+.trend-date {
+  font-size: 0.75rem;
+  color: var(--muted-text);
+  white-space: nowrap;
+}
+
+/* the list of saved logs */
+#logs {
+  display: grid;
+  gap: 1rem;
+  margin-top: 1rem;
+}
+
+.log {
+  padding: 1.25rem;
+  background: var(--surface-bg);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+}
+
+.log-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 1rem;
+}
+
+.log h3 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.score {
+  font-family: Georgia, serif;
+  font-size: 1.4rem;
+  font-weight: bold;
+  color: var(--accent);
+}
+
+.score small {
+  font-family: system-ui, sans-serif;
+  font-size: 0.8rem;
+  font-weight: normal;
+  color: var(--muted-text);
+}
+
+.log-notes {
+  margin: 0.25rem 0 0;
+  white-space: pre-wrap; /* keep line breaks the student typed */
+}
+
+.form-actions,
+.log-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.log-actions {
+  margin-top: 0.75rem;
+}
+
+/* red outline button for deleting */
+.danger-btn {
+  display: inline-block;
+  font: inherit;
+  font-size: 0.95rem;
+  padding: 0.5rem 1rem;
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--error);
+  background: transparent;
+  border: 1px solid var(--error);
+}
+
+.danger-btn:hover {
+  color: var(--surface-bg);
+  background: var(--error);
+}
+
+.danger-btn:focus-visible {
+  outline: 3px solid var(--error);
+  outline-offset: 2px;
+}
+
+.primary-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
 }

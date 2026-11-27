@@ -3,6 +3,7 @@ const crypto = require("crypto"); //built in module, used to hash passwords
 const session = require("express-session"); //remembers who is logged in between pages
 const app = express(); //creates the express application object
 app.use(express.urlencoded({ extended: true })); //lets us read form fields from req.body
+app.use(express.json()); //lets us read the json that fetch() sends from the wellness page
 
 //gives each browser a cookie so we know who they are on the next request
 //without SESSION_SECRET set, a new secret is made on every start, which logs everyone out
@@ -14,7 +15,7 @@ app.use(session({
 }));
 
 //pages you have to be logged in to see
-const protectedPages = ["/index.html", "/appointments.html"];
+const protectedPages = ["/index.html", "/appointments.html", "/wellness.html"];
 //pages that only make sense when you are logged out
 const guestPages = ["/register.html", "/login.html"];
 
@@ -46,7 +47,8 @@ app.use(express.static("public", { index: false }));//register public as the dir
 const mysql = require("mysql2"); //uses new mysql package
 //set ROOTPASS if your root user has a password, otherwise it stays blank
 const conn = mysql.createConnection(
-{host:"localhost",user:"root",password:process.env.ROOTPASS || "",database:"pantherwell",port:3306});
+{host:"localhost",user:"root",password:process.env.ROOTPASS || "",database:"pantherwell",port:3306,
+ decimalNumbers:true}); //decimalNumbers gives us 7.5 instead of the string "7.5" for DECIMAL columns
 
 //settings for pbkdf2, the seed data in database/pantherwell.sql uses the same ones
 const hashRounds = 100000;
@@ -150,7 +152,7 @@ app.post("/register", function(req, res)
 });
 
 //remembers the user in their session, called by /login once the password checks out
-function logIn(req, username, done)
+function logIn(req, userId, username, done)
 {
 	//get a fresh session id first so an old one cannot be reused
 	req.session.regenerate(function(err)
@@ -160,6 +162,7 @@ function logIn(req, username, done)
 			console.log("Could not start a session", err);
 			return done(err);
 		}
+		req.session.userId = userId; //the id links this user to their rows in other tables
 		req.session.username = username;
 		done(null);
 	});
@@ -175,7 +178,7 @@ app.post("/login", function(req, res)
 		"The login credentials were incorrect.", "login.html", "Back to login");
 
 	//look the user up by name first, then check the password against their own salt
-	let sql = "SELECT password, salt FROM users WHERE username = ?";
+	let sql = "SELECT user_id, username, password, salt FROM users WHERE username = ?";
 	conn.query(sql, [username], function(err, rows)
 	{
 		if(err)
@@ -195,7 +198,7 @@ app.post("/login", function(req, res)
 			return res.status(401).send(failed);
 
 		//password matched, remember them and send them home
-		logIn(req, username, function(err)
+		logIn(req, rows[0].user_id, rows[0].username, function(err)
 		{
 			if(err)
 				return res.status(500).send(messagePage("Login failed",
@@ -235,6 +238,7 @@ app.get("/profile", function(req, res)
     <nav class="nav" aria-label="Main">
       <a href="/index.html">Home</a>
       <a href="/appointments.html">Find a therapist</a>
+      <a href="/wellness.html">Wellness tracker</a>
       <a href="/profile" aria-current="page">Profile</a>
       <a href="/logout">Log out</a>
     </nav>
@@ -265,6 +269,152 @@ app.get("/logout", function(req, res)
 				"We could not log you out. Please try again.", "/profile", "Back to profile"));
 		res.clearCookie("connect.sid"); //connect.sid is the cookie name express-session uses
 		res.redirect("/login.html");
+	});
+});
+
+/* ----------------------------------------------------------
+   Wellness tracker API (create, read, update, delete)
+   wellness.js calls these with fetch() and gets json back.
+   Every route goes through requireLogin first, so a visitor
+   without a login session cannot add, change or delete logs.
+   ---------------------------------------------------------- */
+
+//stops the request with 401 if nobody is logged in
+function requireLogin(req, res, next)
+{
+	if(!req.session.userId)
+		return res.status(401).json({ error: "You must be logged in to do that." });
+	res.set("Cache-Control", "no-store"); //this data is private, never cache it
+	next();
+}
+
+//today's date as "2026-11-27", in the server's own time zone
+function todayString()
+{
+	let d = new Date();
+	return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+}
+
+//true if value is a number between min and max (wholeOnly rejects 7.5)
+function inRange(value, min, max, wholeOnly)
+{
+	if(value === "" || value === null || value === undefined)
+		return false;
+	let n = Number(value);
+	if(!Number.isFinite(n) || n < min || n > max)
+		return false;
+	return wholeOnly ? Number.isInteger(n) : true;
+}
+
+//checks the fields from the form, returns { error } or { values } ready for the sql
+//the browser checks these too, but someone could send a request without using the page
+function readWellnessLog(body)
+{
+	let logDate = String(body.log_date || "");
+	let notes = String(body.notes || "").trim();
+
+	//the date has to be real (no Feb 30) and cannot be in the future
+	let parsed = new Date(logDate + "T00:00:00Z"); //Z reads it as UTC so the check below works in any time zone
+	if(!/^\d{4}-\d{2}-\d{2}$/.test(logDate) || isNaN(parsed) || parsed.toISOString().slice(0, 10) !== logDate)
+		return { error: "Please pick a valid date." };
+	if(logDate > todayString())
+		return { error: "You cannot log a day that has not happened yet." };
+	if(!inRange(body.sleep_hours, 0, 24, false))
+		return { error: "Sleep must be between 0 and 24 hours." };
+	if(!inRange(body.exercise_minutes, 0, 1440, true))
+		return { error: "Exercise must be a whole number of minutes from 0 to 1440." };
+	if(!inRange(body.meditation_minutes, 0, 1440, true))
+		return { error: "Meditation must be a whole number of minutes from 0 to 1440." };
+	if(!inRange(body.stress_level, 1, 10, true))
+		return { error: "Stress level must be a whole number from 1 to 10." };
+	if(notes.length > 500)
+		return { error: "Notes can be at most 500 characters." };
+
+	//round sleep to one decimal so it fits DECIMAL(3,1)
+	return { values: [logDate, Math.round(Number(body.sleep_hours) * 10) / 10, Number(body.exercise_minutes),
+		Number(body.meditation_minutes), Number(body.stress_level), notes] };
+}
+
+//READ: every log that belongs to the logged in user, newest day first
+app.get("/api/wellness", requireLogin, function(req, res)
+{
+	//DATE_FORMAT keeps the date as plain text so time zones cannot shift it by a day
+	let sql = `SELECT log_id, DATE_FORMAT(log_date, '%Y-%m-%d') AS log_date, sleep_hours, exercise_minutes,
+		meditation_minutes, stress_level, notes FROM wellness_logs WHERE user_id = ? ORDER BY log_date DESC`;
+	conn.query(sql, [req.session.userId], function(err, rows)
+	{
+		if(err)
+		{
+			console.log("There was an error reading wellness logs", err);
+			return res.status(500).json({ error: "Could not load your logs. Please try again." });
+		}
+		res.json(rows);
+	});
+});
+
+//CREATE: adds a new log for the logged in user
+app.post("/api/wellness", requireLogin, function(req, res)
+{
+	let checked = readWellnessLog(req.body);
+	if(checked.error)
+		return res.status(400).json({ error: checked.error });
+
+	//user_id comes from the session, never from the form, so nobody can write into someone else's account
+	let sql = `INSERT INTO wellness_logs (log_date, sleep_hours, exercise_minutes, meditation_minutes, stress_level, notes, user_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`;
+	conn.query(sql, checked.values.concat(req.session.userId), function(err, result)
+	{
+		if(err)
+		{
+			//the table only allows one log per user per day
+			if(err.code === "ER_DUP_ENTRY")
+				return res.status(409).json({ error: "You already have a log for that day. Edit it instead." });
+			console.log("There was an error adding a wellness log", err);
+			return res.status(500).json({ error: "Could not save your log. Please try again." });
+		}
+		res.status(201).json({ log_id: result.insertId });
+	});
+});
+
+//UPDATE: changes one of the logged in user's logs
+app.put("/api/wellness/:id", requireLogin, function(req, res)
+{
+	let checked = readWellnessLog(req.body);
+	if(checked.error)
+		return res.status(400).json({ error: checked.error });
+
+	//"AND user_id = ?" means you can only change your own logs
+	let sql = `UPDATE wellness_logs SET log_date = ?, sleep_hours = ?, exercise_minutes = ?, meditation_minutes = ?,
+		stress_level = ?, notes = ? WHERE log_id = ? AND user_id = ?`;
+	conn.query(sql, checked.values.concat(req.params.id, req.session.userId), function(err, result)
+	{
+		if(err)
+		{
+			if(err.code === "ER_DUP_ENTRY")
+				return res.status(409).json({ error: "You already have a log for that day." });
+			console.log("There was an error updating a wellness log", err);
+			return res.status(500).json({ error: "Could not update your log. Please try again." });
+		}
+		if(result.affectedRows === 0) //no such log, or it belongs to someone else
+			return res.status(404).json({ error: "That log was not found." });
+		res.json({ updated: true });
+	});
+});
+
+//DELETE: removes one of the logged in user's logs
+app.delete("/api/wellness/:id", requireLogin, function(req, res)
+{
+	let sql = "DELETE FROM wellness_logs WHERE log_id = ? AND user_id = ?";
+	conn.query(sql, [req.params.id, req.session.userId], function(err, result)
+	{
+		if(err)
+		{
+			console.log("There was an error deleting a wellness log", err);
+			return res.status(500).json({ error: "Could not delete your log. Please try again." });
+		}
+		if(result.affectedRows === 0)
+			return res.status(404).json({ error: "That log was not found." });
+		res.json({ deleted: true });
 	});
 });
 
