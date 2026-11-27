@@ -70,16 +70,22 @@ retrieve_theme();
    ---------------------------------------------------------- */
 
 // adds the greeting, Profile link and Log out link for whoever is logged in
-function update_nav(username) {
+// user is what /me sent back: { username, name, role }
+function update_nav(user) {
+  // any element with data-user-name shows the user's first name (used in page headings)
+  document.querySelectorAll('[data-user-name]').forEach(function (el) {
+    if (user.name) el.textContent = user.name;
+  });
+
   var nav = document.querySelector('.nav');
-  if (!nav || !username) {
+  if (!nav || !user.username) {
     return; // no nav on this page, or nobody is logged in, so leave it alone
   }
 
   // textContent, not innerHTML, so a strange username cannot inject html
   var greeting = document.createElement('span');
   greeting.className = 'greeting';
-  greeting.textContent = 'Hi, ' + username;
+  greeting.textContent = 'Hi, ' + user.name;
 
   //the profile endpoint reads the same username from the server-side session
   var profile = nav.querySelector('a[href="/profile"]');
@@ -105,5 +111,5 @@ function update_nav(username) {
 // fetch fails if the page was opened as a file instead of through the server, that is fine
 fetch('/me')
   .then(function (response) { return response.json(); })
-  .then(function (data) { update_nav(data.username); })
+  .then(function (data) { update_nav(data); })
   .catch(function () {});

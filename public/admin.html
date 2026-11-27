@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<!-- admin dashboard: only accounts with the admin role can open this page -->
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Admin dashboard | PantherWell</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+
+<body>
+
+  <header class="site-header">
+    <a class="brand" href="/">PantherWell</a>
+
+    <nav class="nav" aria-label="Main">
+      <a href="admin.html" aria-current="page">Admin dashboard</a>
+    </nav>
+
+    <!-- script.js looks for this id, so please do not rename it -->
+    <button id="theme_toggler" class="toggle-btn" type="button" aria-pressed="false">
+      Switch to dark theme
+    </button>
+  </header>
+
+  <main>
+    <section class="page-intro">
+      <p class="eyebrow">GSU Wellness admin</p>
+      <h1>Admin dashboard</h1>
+      <p class="muted">Approve therapist accounts and manage who can use PantherWell.</p>
+    </section>
+
+    <!-- counts, filled in by admin.js -->
+    <section class="stats" aria-label="Account counts">
+      <div class="stat"><span class="stat-label">All accounts</span><span id="count_all" class="stat-value">-</span></div>
+      <div class="stat"><span class="stat-label">Students</span><span id="count_students" class="stat-value">-</span></div>
+      <div class="stat"><span class="stat-label">Therapists</span><span id="count_therapists" class="stat-value">-</span></div>
+      <div class="stat"><span class="stat-label">Waiting for approval</span><span id="count_pending" class="stat-value">-</span></div>
+    </section>
+
+    <!-- therapists who signed up and are waiting for a decision -->
+    <section class="panel admin-section" aria-labelledby="pending_title">
+      <h2 id="pending_title">Therapists waiting for approval</h2>
+      <div id="pending_list"></div>
+    </section>
+
+    <!-- every account, with role and status controls -->
+    <section class="panel admin-section" aria-labelledby="users_title">
+      <h2 id="users_title">All accounts</h2>
+
+      <form id="user_filters" class="filter-row" aria-label="Filter accounts">
+        <label class="field">
+          <span>Search</span>
+          <input type="search" name="search" placeholder="Name, username or e-mail">
+        </label>
+        <label class="field">
+          <span>Role</span>
+          <select name="role">
+            <option value="all">All roles</option>
+            <option value="student">Students</option>
+            <option value="therapist">Therapists</option>
+            <option value="admin">Admins</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Status</span>
+          <select name="status">
+            <option value="all">Any status</option>
+            <option value="active">Active</option>
+            <option value="pending">Pending</option>
+            <option value="rejected">Rejected</option>
+            <option value="disabled">Disabled</option>
+          </select>
+        </label>
+      </form>
+
+      <p id="user_count" class="muted" aria-live="polite"></p>
+
+      <!-- the wrapper scrolls sideways on phones so the table never breaks the page -->
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th scope="col">Name</th>
+              <th scope="col">Username</th>
+              <th scope="col">E-mail</th>
+              <th scope="col">Role</th>
+              <th scope="col">Status</th>
+              <th scope="col">Joined</th>
+              <th scope="col"><span class="visually-hidden">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody id="user_rows"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <!-- small message that pops up after a change -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <footer class="site-footer">
+    <p>If you are in crisis, call or text 988 (Suicide and Crisis Lifeline). In an emergency, call 911.</p>
+  </footer>
+
+  <script src="script.js"></script>
+  <script src="admin.js"></script>
+</body>
+</html>

@@ -31,6 +31,27 @@
       <h1>Create an account</h1>
 
       <form action="/register" method="POST">
+        <!-- students can use the site right away, therapists wait for an admin to approve them -->
+        <fieldset class="field">
+          <legend>I am a</legend>
+          <div class="format-options">
+            <label><input type="radio" name="account_type" value="student" checked><span>GSU student</span></label>
+            <label><input type="radio" name="account_type" value="therapist"><span>Therapist / counselor</span></label>
+          </div>
+        </fieldset>
+
+        <!-- two names side by side on wide screens -->
+        <div class="field-row">
+          <label class="field">
+            <span>First name</span>
+            <input type="text" name="first_name" maxlength="50" autocomplete="given-name" required>
+          </label>
+          <label class="field">
+            <span>Last name</span>
+            <input type="text" name="last_name" maxlength="50" autocomplete="family-name" required>
+          </label>
+        </div>
+
         <label class="field">
           <span>Username</span>
           <input type="text" name="username" maxlength="50" autocomplete="username" required>
@@ -47,6 +68,8 @@
           <!-- new-password lets password managers suggest a strong one -->
           <input type="password" name="password" autocomplete="new-password" required>
         </label>
+
+        <p class="muted small">Therapist accounts are checked by a GSU Wellness admin before they can log in.</p>
 
         <!-- sends the form to the server -->
         <button class="primary-btn" type="submit">Register</button>

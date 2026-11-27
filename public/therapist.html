@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<!-- therapist dashboard: only accounts with the therapist role can open this page -->
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Therapist dashboard | PantherWell</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+
+<body>
+
+  <header class="site-header">
+    <a class="brand" href="/">PantherWell</a>
+
+    <nav class="nav" aria-label="Main">
+      <a href="therapist.html" aria-current="page">Dashboard</a>
+    </nav>
+
+    <!-- script.js looks for this id, so please do not rename it -->
+    <button id="theme_toggler" class="toggle-btn" type="button" aria-pressed="false">
+      Switch to dark theme
+    </button>
+  </header>
+
+  <main>
+    <section class="page-intro">
+      <p class="eyebrow">Therapist / counselor</p>
+      <!-- script.js swaps "there" for the therapist's first name -->
+      <h1>Welcome, <span data-user-name>there</span></h1>
+      <p class="muted">
+        <span class="badge badge-active">Verified</span>
+        Your account has been approved by GSU Wellness, so students can find you.
+      </p>
+    </section>
+
+    <!-- each card is one part of the therapist workflow -->
+    <section class="cards">
+      <article class="card">
+        <h3>Availability</h3>
+        <p>Set the weekly hours students can book with you.</p>
+        <p class="soon">Coming in the next update</p>
+      </article>
+      <article class="card">
+        <h3>Appointment requests</h3>
+        <p>Accept or reject sessions that students have requested.</p>
+        <p class="soon">Coming in the next update</p>
+      </article>
+      <article class="card">
+        <h3>Upcoming sessions</h3>
+        <p>See who you are meeting and when, and cancel if you need to.</p>
+        <p class="soon">Coming in the next update</p>
+      </article>
+      <article class="card">
+        <h3>Session notes</h3>
+        <p>Private notes for each session, with an AI summary.</p>
+        <p class="soon">Planned</p>
+      </article>
+      <article class="card">
+        <h3>Support requests</h3>
+        <p>Urgent requests from students that are assigned to you.</p>
+        <p class="soon">Planned</p>
+      </article>
+      <article class="card">
+        <h3>Shared wellness data</h3>
+        <p>Wellness trends from students who choose to share them with you.</p>
+        <p class="soon">Planned</p>
+      </article>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <p>If you are in crisis, call or text 988 (Suicide and Crisis Lifeline). In an emergency, call 911.</p>
+  </footer>
+
+  <script src="script.js"></script>
+</body>
+</html>

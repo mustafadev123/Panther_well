@@ -751,3 +751,186 @@ textarea:focus-visible {
   opacity: 0.6;
   cursor: wait;
 }
+
+/* ---------- roles: register, profile, therapist and admin pages ---------- */
+/* small label above a page heading, like "GSU Wellness admin" */
+.eyebrow {
+  margin: 0;
+  font-size: 0.85rem;
+  font-weight: bold;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.small {
+  font-size: 0.85rem;
+}
+
+/* screen readers still read this, but it is not shown */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* little rounded label, like "Verified" or "You" */
+.badge {
+  display: inline-block;
+  padding: 0.1rem 0.6rem;
+  font-size: 0.8rem;
+  font-weight: bold;
+  border-radius: 999px;
+  background: var(--tag-bg);
+  color: var(--text-color);
+}
+
+.badge-active {
+  color: var(--accent-text);
+  background: var(--accent);
+}
+
+/* "Coming in the next update" under the therapist cards */
+.card .soon {
+  margin-top: 0.75rem;
+  font-size: 0.85rem;
+  font-style: italic;
+}
+
+/* register page: the "I am a" choice and the two name boxes */
+/* the hidden radio buttons must not pick up width: 100% from .field input, or they stretch the page */
+.field input[type="radio"],
+.field input[type="checkbox"] {
+  width: auto;
+}
+
+fieldset.field legend {
+  padding: 0;
+  margin-bottom: 0.4rem;
+  font-weight: normal;
+  font-size: 0.9rem;
+  color: var(--muted-text);
+}
+
+.field-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 1rem;
+}
+
+@media (max-width: 420px) {
+  .field-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* profile page: label and value pairs */
+.details-list {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.4rem 1.25rem;
+  margin: 0 0 1.5rem;
+}
+
+.details-list dt {
+  color: var(--muted-text);
+}
+
+.details-list dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* admin page */
+.admin-section {
+  margin-bottom: 2rem;
+}
+
+.pending-item {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem 1.5rem;
+  padding: 0.9rem 0;
+  border-top: 1px solid var(--border-color);
+}
+
+.pending-item:first-child {
+  border-top: none;
+  padding-top: 0;
+}
+
+.row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.row-actions button {
+  font-size: 0.85rem;
+  padding: 0.3rem 0.7rem;
+}
+
+.toggle-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* search and the two filters sit in a row on wide screens */
+.filter-row {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr;
+  gap: 0 1rem;
+}
+
+@media (max-width: 640px) {
+  .filter-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* tables scroll sideways inside their box instead of stretching the page */
+.table-wrap {
+  overflow-x: auto;
+  margin-top: 0.5rem;
+}
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.92rem;
+}
+
+.data-table th,
+.data-table td {
+  padding: 0.6rem 0.75rem 0.6rem 0;
+  text-align: left;
+  vertical-align: middle;
+  border-top: 1px solid var(--border-color);
+  white-space: nowrap;
+}
+
+.data-table th {
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted-text);
+  border-top: none;
+}
+
+.data-table select {
+  font: inherit;
+  padding: 0.25rem 0.4rem;
+  color: var(--text-color);
+  background: var(--body-bg);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+}
+
+.data-table select:disabled {
+  opacity: 0.6;
+}

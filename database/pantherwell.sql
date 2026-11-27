@@ -19,6 +19,9 @@ CREATE TABLE users (
 	password   CHAR(128)    NOT NULL,
 	salt       CHAR(32)     NOT NULL,
 	role       ENUM('student', 'therapist', 'admin') NOT NULL DEFAULT 'student',
+	-- active can log in, pending is a therapist waiting for an admin,
+	-- rejected is a therapist the admin turned down, disabled is blocked by an admin
+	status     ENUM('active', 'pending', 'rejected', 'disabled') NOT NULL DEFAULT 'active',
 	created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -31,6 +34,10 @@ INSERT INTO users (username, first_name, last_name, email, password, salt, role)
 ('ecarter', 'Emily', 'Carter', 'ecarter@pantherwell.org', 'f1f60f39adde507da8e19f0a2fae86a8e46512c1efbf2fca5eb4be66e048c7781fa284dec4d8c95ade0ae29c06c2b94b4f1f0782e1d7623cd9e36fecbc8c0b21', '742328cdffd5b1f613a64562c86aeaa8', 'therapist'),
 ('dnguyen', 'David', 'Nguyen', 'dnguyen@pantherwell.org', 'ccb1e8c9d46503f6764190bcb38070b2430d8639fe093f51ba5b796e220e0661bb35434df37bbe587babf61afa9f40824672e844d8e34dc967d04ad22953dcce', '8a4a9eb6798eeefbb5b9342ea651d729', 'therapist'),
 ('admin', 'Admin', 'User', 'admin@pantherwell.org', '448563e61af31213258b6afa5fe29308d247ef211963752b85a7f1ecf923c3e57bf2a3979673a9a439561f092603c8287dc6f47119a607358a80e63d690c42ff', '27b4468fa12f5f0d4d069712d914ebf1', 'admin');
+
+-- a therapist who signed up but has not been approved yet, so the admin page has something to approve
+INSERT INTO users (username, first_name, last_name, email, password, salt, role, status) VALUES
+('kwilliams', 'Keisha', 'Williams', 'kwilliams@pantherwell.org', 'd0848f842966ab0b3c8145f138491f348f6f49c0aec833f403b1685b1431e12fd68b4739b405d5084c277f8ac6c864e157f2b306b33b0b5813538a28b451ef6e', 'e75c17cdec599c9859b6fb139c71bdd9', 'therapist', 'pending');
 
 -- one row per student per day: sleep, exercise, meditation and stress
 -- deleting a user also deletes their logs (ON DELETE CASCADE)
@@ -60,4 +67,4 @@ INSERT INTO wellness_logs (user_id, log_date, sleep_hours, exercise_minutes, med
 (1, CURDATE() - INTERVAL 2 DAY, 7.5, 30, 15, 3, 'Walked around Centennial Park.'),
 (1, CURDATE() - INTERVAL 1 DAY, 8.0, 25, 10, 3, NULL);
 
-SELECT user_id, username, email, role FROM users;
+SELECT user_id, username, email, role, status FROM users;
