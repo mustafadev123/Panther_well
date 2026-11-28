@@ -308,6 +308,40 @@ function show_toast(message) {
   }, 3000);
 }
 
+/* ---------- sharing with a therapist ---------- */
+// GET /api/wellness/shares lists therapists you have booked; PUT shares, DELETE stops sharing
+
+var share_list = document.querySelector('#share_list');
+
+function load_shares() {
+  return api('GET', '/api/wellness/shares')
+    .then(function (list) {
+      if (list.length === 0) {
+        share_list.innerHTML = '<p class="muted small">Book a session on the Therapists page to be able to share.</p>';
+        return;
+      }
+      share_list.innerHTML = '';
+      list.forEach(function (t) {
+        var row = document.createElement('label');
+        row.className = 'check share-row';
+        row.innerHTML = '<input type="checkbox" data-share="' + t.therapist_id + '"' + (t.shared ? ' checked' : '') + '><span></span>';
+        row.querySelector('span').textContent = t.name; // textContent so a name cannot inject html
+        share_list.appendChild(row);
+      });
+    })
+    .catch(function (err) { share_list.textContent = err.message; });
+}
+
+share_list.addEventListener('change', function (event) {
+  var box = event.target.closest('[data-share]');
+  if (!box) return;
+  var name = box.nextElementSibling.textContent;
+  api(box.checked ? 'PUT' : 'DELETE', '/api/wellness/shares/' + box.getAttribute('data-share'))
+    .then(function () { show_toast(box.checked ? 'Now sharing with ' + name : 'Stopped sharing with ' + name); })
+    .catch(function (err) { box.checked = !box.checked; show_toast(err.message); });
+});
+
 // first draw when the page opens
 reset_form();
 load_logs();
+load_shares();

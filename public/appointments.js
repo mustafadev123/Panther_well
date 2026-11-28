@@ -232,10 +232,15 @@ function render_appointments() {
   my_appointments.innerHTML = list.map(function (a) {
     // a requested or confirmed session whose day has gone by is just "Past"
     var label = a.is_past && (a.status === 'requested' || a.status === 'confirmed') ? 'Past' : STATUS_LABELS[a.status];
+    // a session that really happened can be rated
+    var can_rate = a.is_past && a.status === 'confirmed';
+    var rate = can_rate
+      ? '<button class="toggle-btn" type="button" data-rate="' + a.appointment_id + '">' + (a.my_stars ? 'Edit rating' : 'Rate') + '</button>'
+      : '';
     var buttons = is_open(a)
       ? '<button class="toggle-btn" type="button" data-change="' + a.appointment_id + '">Change</button>' +
         '<button class="danger-btn" type="button" data-cancel="' + a.appointment_id + '">Cancel</button>'
-      : '<button class="toggle-btn" type="button" data-remove="' + a.appointment_id + '">Remove</button>';
+      : rate + '<button class="toggle-btn" type="button" data-remove="' + a.appointment_id + '">Remove</button>';
     return `
       <div class="appt">
         <div>
@@ -243,6 +248,7 @@ function render_appointments() {
           <span class="status status-${is_open(a) ? a.status : 'closed'}">${label}</span><br>
           <span class="muted">${nice_date(a.appt_date)} at ${nice_time(a.start_time)}<br>${FORMAT_LABELS[a.format]}</span>
           ${a.student_note ? '<p class="appt-note">' + esc(a.student_note) + '</p>' : ''}
+          ${can_rate && a.my_stars ? '<p class="appt-note">You rated ' + stars_text(a.my_stars) + '</p>' : ''}
         </div>
         <div class="appt-actions">${buttons}</div>
       </div>`;
@@ -264,6 +270,49 @@ function load_appointments() {
 function find_appointment(id) {
   return appointments.filter(function (a) { return a.appointment_id === id; })[0];
 }
+
+// 4 turns into "★★★★☆"
+function stars_text(n) {
+  return '★'.repeat(n) + '☆'.repeat(5 - n);
+}
+
+/* ---------- the rating popup ---------- */
+
+var rating_dialog = document.querySelector('#rating_dialog');
+var rating_form = document.querySelector('#rating_form');
+var rating_error = document.querySelector('#rating_error');
+var rating_for = null; // the appointment the popup is open for
+
+function open_rating(a) {
+  rating_for = a;
+  rating_form.reset();
+  rating_error.textContent = '';
+  document.querySelector('#rating_title').textContent = 'Rate your sessions with ' + a.therapist_name;
+  if (a.my_stars) rating_form.querySelector('[name=stars][value="' + a.my_stars + '"]').checked = true;
+  rating_form.elements['comment'].value = a.my_comment || '';
+  document.querySelector('#rating_delete').hidden = !a.my_stars;
+  rating_dialog.showModal();
+}
+
+// CREATE or UPDATE the rating (one per therapist)
+rating_form.addEventListener('submit', function (event) {
+  event.preventDefault();
+  var stars = rating_form.querySelector('[name=stars]:checked');
+  if (!stars) { rating_error.textContent = 'Please pick how many stars.'; return; }
+  api('PUT', '/api/ratings/' + rating_for.therapist_id, { stars: stars.value, comment: rating_form.elements['comment'].value })
+    .then(function () { rating_dialog.close(); show_toast('Thanks for your rating'); return Promise.all([load_appointments(), load_therapists()]); })
+    .catch(function (err) { rating_error.textContent = err.message; });
+});
+
+// DELETE the rating
+document.querySelector('#rating_delete').addEventListener('click', function () {
+  if (!confirm('Delete your rating of ' + rating_for.therapist_name + '?')) return;
+  api('DELETE', '/api/ratings/' + rating_for.therapist_id)
+    .then(function () { rating_dialog.close(); show_toast('Rating deleted'); return Promise.all([load_appointments(), load_therapists()]); })
+    .catch(function (err) { rating_error.textContent = err.message; });
+});
+
+document.querySelector('#rating_cancel').addEventListener('click', function () { rating_dialog.close(); });
 
 /* ---------- the booking popup ---------- */
 
@@ -397,6 +446,12 @@ results.addEventListener('click', function (event) {
 
 // Change, Cancel and Remove buttons in the appointments box
 my_appointments.addEventListener('click', function (event) {
+  var rate_btn = event.target.closest('[data-rate]');
+  if (rate_btn) {
+    var rated = find_appointment(Number(rate_btn.getAttribute('data-rate')));
+    if (rated) open_rating(rated);
+    return;
+  }
   var change = event.target.closest('[data-change]');
   var cancel = event.target.closest('[data-cancel]');
   var remove = event.target.closest('[data-remove]');

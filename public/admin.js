@@ -5,6 +5,7 @@
      Read   -> GET    /api/admin/users
      Update -> PUT    /api/admin/users/:id   (role and status)
      Delete -> DELETE /api/admin/users/:id
+     Support requests: GET /api/admin/support, PUT /api/admin/support/:id/assign
    ========================================================== */
 
 // ---------- grab the page elements once ----------
@@ -164,7 +165,7 @@ function save_user(id, role, status, message) {
   return api('PUT', '/api/admin/users/' + id, { role: role, status: status })
     .then(function () {
       show_toast(message);
-      return load_users();
+      return load_users().then(load_support); // the therapist list in support may have changed
     })
     .catch(function (err) {
       show_toast(err.message);
@@ -219,11 +220,63 @@ user_rows.addEventListener('click', function (event) {
   api('DELETE', '/api/admin/users/' + target.user_id)
     .then(function () {
       show_toast('Deleted ' + full_name(target));
-      return load_users();
+      return load_users().then(load_support); // the therapist list in support may have changed
     })
     .catch(function (err) {
       show_toast(err.message);
     });
+});
+
+/* ---------- support requests ---------- */
+
+var support_list = document.querySelector('#support_list');
+var support_requests = [];
+var URGENCY_LABELS = { low: 'Low', medium: 'Medium', high: 'High', urgent: 'Urgent' };
+var SUPPORT_STATUS = { open: 'Needs a therapist', assigned: 'Assigned', resolved: 'Resolved' };
+
+function render_support() {
+  var therapists = users.filter(function (u) { return u.role === 'therapist' && u.status === 'active'; });
+  document.querySelector('#count_support').textContent =
+    support_requests.filter(function (s) { return s.status === 'open'; }).length;
+
+  support_list.innerHTML = support_requests.map(function (s) {
+    var picker = '';
+    if (s.status !== 'resolved') {
+      picker = '<form class="assign-form" data-assign="' + s.request_id + '">' +
+        '<label><span class="visually-hidden">Therapist</span><select name="therapist_id">' +
+        '<option value="">Choose a therapist</option>' +
+        therapists.map(function (t) {
+          return '<option value="' + t.user_id + '"' + (t.user_id === s.therapist_id ? ' selected' : '') + '>' + esc(full_name(t)) + '</option>';
+        }).join('') + '</select></label>' +
+        '<button class="primary-btn" type="submit">' + (s.therapist_id ? 'Reassign' : 'Assign') + '</button></form>';
+    }
+    return '<div class="pending-item support-item"><div>' +
+      '<strong>' + esc(s.subject) + '</strong> <span class="urgency urgency-' + s.urgency + '">' + URGENCY_LABELS[s.urgency] + '</span>' +
+      ' <span class="status status-' + (s.status === 'resolved' ? 'closed' : s.status === 'assigned' ? 'confirmed' : 'requested') + '">' +
+      SUPPORT_STATUS[s.status] + (s.therapist_name ? ': ' + esc(s.therapist_name) : '') + '</span>' +
+      '<br><span class="muted small">' + esc(s.student_name.trim()) + ' &middot; ' + esc(s.student_email) + ' &middot; ' +
+      new Date(s.created_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + '</span>' +
+      '<p class="entry-body">' + esc(s.message) + '</p>' +
+      (s.resolution_note ? '<p class="resolution"><strong>Resolution:</strong> ' + esc(s.resolution_note) + '</p>' : '') +
+      '</div>' + picker + '</div>';
+  }).join('') || '<p class="muted">No support requests yet.</p>';
+}
+
+function load_support() {
+  return api('GET', '/api/admin/support')
+    .then(function (data) { support_requests = data; render_support(); })
+    .catch(function (err) { support_list.innerHTML = '<p class="error">' + esc(err.message) + '</p>'; });
+}
+
+// UPDATE: assign (or reassign) a request
+support_list.addEventListener('submit', function (event) {
+  event.preventDefault();
+  var form = event.target;
+  var therapist_id = form.elements['therapist_id'].value;
+  if (!therapist_id) { show_toast('Choose a therapist first'); return; }
+  api('PUT', '/api/admin/support/' + form.getAttribute('data-assign') + '/assign', { therapist_id: Number(therapist_id) })
+    .then(function () { show_toast('Request assigned'); return load_support(); })
+    .catch(function (err) { show_toast(err.message); });
 });
 
 // redraw the table whenever a filter changes
@@ -243,5 +296,5 @@ function show_toast(message) {
   }, 3000);
 }
 
-// first draw when the page opens
-load_users();
+// first draw when the page opens (support needs the therapist list from load_users)
+load_users().then(load_support);

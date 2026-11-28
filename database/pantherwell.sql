@@ -5,6 +5,14 @@ CREATE DATABASE IF NOT EXISTS pantherwell;
 USE pantherwell;
 
 -- child tables first, a table cannot be dropped while another table points at it
+DROP TABLE IF EXISTS support_requests;
+DROP TABLE IF EXISTS session_notes;
+DROP TABLE IF EXISTS wellness_shares;
+DROP TABLE IF EXISTS post_likes;
+DROP TABLE IF EXISTS forum_comments;
+DROP TABLE IF EXISTS forum_posts;
+DROP TABLE IF EXISTS event_rsvps;
+DROP TABLE IF EXISTS events;
 DROP TABLE IF EXISTS journal_entries;
 DROP TABLE IF EXISTS therapist_ratings;
 DROP TABLE IF EXISTS appointments;
@@ -237,5 +245,239 @@ FROM users u JOIN (
 	UNION ALL SELECT 'jlee12', 'Midterm is done',
 	       'It went better than I expected. Got food with friends after and actually relaxed for once.', 'great', 2
 ) j ON j.username = u.username;
+
+-- ==========================================================
+-- GSU wellness events
+-- ==========================================================
+
+-- events are created by an admin; anyone can view them, logged in users can RSVP
+CREATE TABLE events (
+	event_id    INT AUTO_INCREMENT PRIMARY KEY,
+	title       VARCHAR(150) NOT NULL,
+	description TEXT,
+	category    ENUM('Mindfulness', 'Fitness', 'Workshop', 'Support group', 'Social', 'Other') NOT NULL DEFAULT 'Other',
+	location    VARCHAR(150) NOT NULL,
+	starts_at   DATETIME     NOT NULL,
+	ends_at     DATETIME,
+	-- link to the event on PIN (Panther Involvement Network)
+	pin_url     VARCHAR(300),
+	created_by  INT,
+	created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+	updated_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+	-- if the admin account is deleted the event stays, it just has no creator
+	FOREIGN KEY (created_by) REFERENCES users(user_id) ON DELETE SET NULL
+);
+
+-- who is going to which event (one row per person per event)
+CREATE TABLE event_rsvps (
+	event_id   INT NOT NULL,
+	user_id    INT NOT NULL,
+	created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+	PRIMARY KEY (event_id, user_id),
+	FOREIGN KEY (event_id) REFERENCES events(event_id) ON DELETE CASCADE,
+	FOREIGN KEY (user_id)  REFERENCES users(user_id)  ON DELETE CASCADE
+);
+
+INSERT INTO events (title, description, category, location, starts_at, ends_at, pin_url, created_by)
+SELECT e.title, e.description, e.category, e.location,
+       TIMESTAMP(CURDATE() + INTERVAL e.day_offset DAY, e.start_time),
+       TIMESTAMP(CURDATE() + INTERVAL e.day_offset DAY, e.end_time),
+       'https://gsu.campuslabs.com/engage/events', (SELECT user_id FROM users WHERE username = 'admin')
+FROM (
+	SELECT 'Mindful Monday: guided meditation' AS title,
+	       'A calm 30 minute guided meditation for beginners. Mats provided, just show up.' AS description,
+	       'Mindfulness' AS category, 'Student Center East, Room 216' AS location, 3 AS day_offset, '12:00:00' AS start_time, '12:30:00' AS end_time
+	UNION ALL SELECT 'Finals stress workshop',
+	       'Practical ways to plan your study time, sleep better during exams, and handle test anxiety.',
+	       'Workshop', 'Library North, Classroom 2', 5, '15:00:00', '16:30:00'
+	UNION ALL SELECT 'Sunrise yoga at the Rec',
+	       'Gentle yoga for all levels to start the day. Bring water.',
+	       'Fitness', 'Student Recreation Center, Studio B', 7, '07:30:00', '08:30:00'
+	UNION ALL SELECT 'First-gen students support circle',
+	       'A small, confidential group for first-generation students to share how the semester is going.',
+	       'Support group', 'Student Center West, Room 465', 9, '17:00:00', '18:00:00'
+	UNION ALL SELECT 'Therapy dogs on the plaza',
+	       'Take a break between classes and meet some very good dogs.',
+	       'Social', 'Library Plaza', 12, '11:00:00', '13:00:00'
+	UNION ALL SELECT 'Sleep reset: building better habits',
+	       'Last week''s session on sleep schedules, screens and caffeine.',
+	       'Workshop', 'Student Center East, Room 216', -6, '14:00:00', '15:00:00'
+) e;
+
+INSERT INTO event_rsvps (event_id, user_id)
+SELECT ev.event_id, u.user_id FROM events ev JOIN users u
+	ON (ev.title = 'Mindful Monday: guided meditation' AND u.username IN ('jlee12', 'ppatel4', 'sramirez2'))
+	OR (ev.title = 'Finals stress workshop' AND u.username IN ('ppatel4', 'mjohnson9'))
+	OR (ev.title = 'Therapy dogs on the plaza' AND u.username = 'jlee12');
+
+-- ==========================================================
+-- Community forum
+-- ==========================================================
+
+-- a post is either a normal post (title + body) or a repost of another post (repost_of)
+CREATE TABLE forum_posts (
+	post_id      INT AUTO_INCREMENT PRIMARY KEY,
+	user_id      INT NOT NULL,
+	title        VARCHAR(150) NOT NULL DEFAULT '',
+	body         TEXT NOT NULL,
+	category     ENUM('General', 'Stress', 'Sleep', 'Relationships', 'Academics', 'Wins') NOT NULL DEFAULT 'General',
+	-- anonymous posts hide the author's name from other students
+	is_anonymous BOOLEAN NOT NULL DEFAULT FALSE,
+	repost_of    INT,
+	created_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+	updated_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+	FOREIGN KEY (user_id)   REFERENCES users(user_id) ON DELETE CASCADE,
+	-- deleting a post also deletes the reposts of it
+	FOREIGN KEY (repost_of) REFERENCES forum_posts(post_id) ON DELETE CASCADE,
+	-- a person can repost the same post only once (NULLs do not clash, so normal posts are fine)
+	UNIQUE KEY one_repost (user_id, repost_of)
+);
+
+CREATE TABLE forum_comments (
+	comment_id   INT AUTO_INCREMENT PRIMARY KEY,
+	post_id      INT NOT NULL,
+	user_id      INT NOT NULL,
+	body         VARCHAR(2000) NOT NULL,
+	is_anonymous BOOLEAN NOT NULL DEFAULT FALSE,
+	created_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+	updated_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+	FOREIGN KEY (post_id) REFERENCES forum_posts(post_id) ON DELETE CASCADE,
+	FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+);
+
+-- one like per person per post
+CREATE TABLE post_likes (
+	post_id    INT NOT NULL,
+	user_id    INT NOT NULL,
+	created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+	PRIMARY KEY (post_id, user_id),
+	FOREIGN KEY (post_id) REFERENCES forum_posts(post_id) ON DELETE CASCADE,
+	FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+);
+
+INSERT INTO forum_posts (user_id, title, body, category, is_anonymous, created_at, updated_at)
+SELECT u.user_id, p.title, p.body, p.category, p.anon, NOW() - INTERVAL p.hours_ago HOUR, NOW() - INTERVAL p.hours_ago HOUR
+FROM users u JOIN (
+	SELECT 'jlee12' AS username, 'How do you all deal with finals stress?' AS title,
+	       'I have three exams in two days and I keep freezing up when I sit down to study. What actually works for you?' AS body,
+	       'Stress' AS category, FALSE AS anon, 50 AS hours_ago
+	UNION ALL SELECT 'ppatel4', 'Cannot sleep the night before exams',
+	       'I lie awake until 3am every time. Does anyone else get this? Any tips that are not just "put your phone away"?',
+	       'Sleep', TRUE, 30
+	UNION ALL SELECT 'ecarter', 'A 5 minute grounding exercise',
+	       'When stress spikes, try 5-4-3-2-1: name 5 things you can see, 4 you can feel, 3 you can hear, 2 you can smell and 1 you can taste. It pulls your attention back to the room you are in.',
+	       'General', FALSE, 26
+	UNION ALL SELECT 'sramirez2', 'Small win this week',
+	       'Went to the Rec Center three times this week and actually slept better. Celebrating it.',
+	       'Wins', FALSE, 8
+) p ON p.username = u.username;
+
+INSERT INTO forum_posts (user_id, title, body, category, repost_of, created_at, updated_at)
+SELECT u.user_id, '', 'This actually helped me last night.', 'General', p.post_id, NOW() - INTERVAL 5 HOUR, NOW() - INTERVAL 5 HOUR
+FROM users u, (SELECT post_id FROM forum_posts WHERE title = 'A 5 minute grounding exercise') p
+WHERE u.username = 'mjohnson9';
+
+INSERT INTO forum_comments (post_id, user_id, body, is_anonymous, created_at, updated_at)
+SELECT p.post_id, u.user_id, c.body, c.anon, NOW() - INTERVAL c.hours_ago HOUR, NOW() - INTERVAL c.hours_ago HOUR
+FROM (
+	SELECT 'How do you all deal with finals stress?' AS post, 'sramirez2' AS username,
+	       'Pomodoro timer! 25 minutes on, 5 off. Makes starting way less scary.' AS body, FALSE AS anon, 48 AS hours_ago
+	UNION ALL SELECT 'How do you all deal with finals stress?', 'aokafor',
+	       'Starting is the hardest part. Pick the smallest possible first task, like opening the notes, and let that be enough.', FALSE, 40
+	UNION ALL SELECT 'Cannot sleep the night before exams', 'mjohnson9',
+	       'Same here. Writing a to-do list for the next day before bed helps me stop going over it in my head.', TRUE, 20
+) c
+JOIN forum_posts p ON p.title = c.post
+JOIN users u ON u.username = c.username;
+
+INSERT INTO post_likes (post_id, user_id)
+SELECT p.post_id, u.user_id FROM forum_posts p JOIN users u
+	ON (p.title = 'A 5 minute grounding exercise' AND u.username IN ('jlee12', 'ppatel4', 'mjohnson9', 'sramirez2'))
+	OR (p.title = 'How do you all deal with finals stress?' AND u.username IN ('ppatel4', 'sramirez2'))
+	OR (p.title = 'Small win this week' AND u.username IN ('jlee12', 'ecarter'));
+
+-- ==========================================================
+-- Support, session notes, shared wellness data
+-- ==========================================================
+
+-- a student asks GSU Wellness for help; an admin assigns a therapist, who resolves it
+CREATE TABLE support_requests (
+	request_id        INT AUTO_INCREMENT PRIMARY KEY,
+	student_id        INT NOT NULL,
+	therapist_id      INT,
+	urgency           ENUM('low', 'medium', 'high', 'urgent') NOT NULL DEFAULT 'medium',
+	subject           VARCHAR(150) NOT NULL,
+	message           TEXT NOT NULL,
+	preferred_contact VARCHAR(150),
+	status            ENUM('open', 'assigned', 'resolved') NOT NULL DEFAULT 'open',
+	resolution_note   VARCHAR(2000),
+	created_at        TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+	updated_at        TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+	resolved_at       DATETIME,
+	FOREIGN KEY (student_id)   REFERENCES users(user_id) ON DELETE CASCADE,
+	-- if the therapist account is removed, the request goes back to having no therapist
+	FOREIGN KEY (therapist_id) REFERENCES users(user_id) ON DELETE SET NULL
+);
+
+-- a therapist's private notes for one appointment, plus the AI summary of them
+CREATE TABLE session_notes (
+	appointment_id   INT PRIMARY KEY,
+	therapist_id     INT  NOT NULL,
+	notes            TEXT NOT NULL,
+	notes_updated_at DATETIME NOT NULL,
+	ai_summary       TEXT,
+	summary_at       DATETIME,
+	FOREIGN KEY (appointment_id) REFERENCES appointments(appointment_id) ON DELETE CASCADE,
+	FOREIGN KEY (therapist_id)   REFERENCES users(user_id) ON DELETE CASCADE
+);
+
+-- a student lets one therapist see their wellness logs (deleting the row stops sharing)
+CREATE TABLE wellness_shares (
+	student_id   INT NOT NULL,
+	therapist_id INT NOT NULL,
+	created_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+	PRIMARY KEY (student_id, therapist_id),
+	FOREIGN KEY (student_id)   REFERENCES users(user_id) ON DELETE CASCADE,
+	FOREIGN KEY (therapist_id) REFERENCES users(user_id) ON DELETE CASCADE
+);
+
+-- two past sessions for jlee12, so there is something to rate and take notes on
+INSERT INTO appointments (student_id, therapist_id, appt_date, start_time, format, status, student_note)
+SELECT s.user_id, t.user_id, CURDATE() - INTERVAL b.days_ago DAY, b.start_time, b.format, 'confirmed', NULL
+FROM (
+	SELECT 'ecarter' AS therapist, 10 AS days_ago, '11:00' AS start_time, 'in-person' AS format
+	UNION ALL SELECT 'aokafor', 14, '13:00', 'video'
+) b
+JOIN users s ON s.username = 'jlee12'
+JOIN users t ON t.username = b.therapist;
+
+INSERT INTO session_notes (appointment_id, therapist_id, notes, notes_updated_at)
+SELECT a.appointment_id, a.therapist_id,
+       'First session. Jordan reports exam anxiety, trouble starting study sessions, and sleeping about 6 hours on exam weeks. No safety concerns raised. Talked through breaking study time into short blocks and a wind-down routine before bed. Plan: try 25 minute study blocks this week, log sleep in PantherWell, follow up next session.',
+       NOW() - INTERVAL 10 DAY
+FROM appointments a
+JOIN users s ON s.user_id = a.student_id AND s.username = 'jlee12'
+JOIN users t ON t.user_id = a.therapist_id AND t.username = 'ecarter'
+WHERE a.appt_date < CURDATE();
+
+INSERT INTO wellness_shares (student_id, therapist_id)
+SELECT s.user_id, t.user_id FROM users s, users t WHERE s.username = 'jlee12' AND t.username = 'ecarter';
+
+INSERT INTO support_requests (student_id, therapist_id, urgency, subject, message, preferred_contact, status, resolution_note, resolved_at, created_at)
+SELECT s.user_id, t.user_id, r.urgency, r.subject, r.message, r.contact, r.status, r.resolution,
+       IF(r.status = 'resolved', NOW() - INTERVAL 1 DAY, NULL), NOW() - INTERVAL r.days_ago DAY
+FROM (
+	SELECT 'mjohnson9' AS student, NULL AS therapist, 'medium' AS urgency, 'Feeling overwhelmed with classes' AS subject,
+	       'I am behind in two classes and it is starting to affect my sleep. I would like to talk to someone this week.' AS message,
+	       'Email is best' AS contact, 'open' AS status, NULL AS resolution, 1 AS days_ago
+	UNION ALL SELECT 'ppatel4', 'ecarter', 'high', 'Panic attacks before exams',
+	       'I had two panic attacks this week before exams. I do not know what to do when it starts.',
+	       'Text me at any time', 'assigned', NULL, 2
+	UNION ALL SELECT 'jlee12', 'aokafor', 'low', 'Questions about counseling',
+	       'Is counseling free for students? I have never been before.',
+	       NULL, 'resolved', 'Replied by email: sessions are free for enrolled students. Booked an intro session.', 6
+) r
+JOIN users s ON s.username = r.student
+LEFT JOIN users t ON t.username = r.therapist;
 
 SELECT user_id, username, email, role, status FROM users;

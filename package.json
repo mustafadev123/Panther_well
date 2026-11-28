@@ -4,7 +4,7 @@
   "description": "PantherWell site with a MySQL connection test",
   "main": "servermysqlsimple.js",
   "scripts": {
-    "start": "node servermysqlsimple.js"
+    "start": "node --env-file-if-exists=.env servermysqlsimple.js"
   },
   "dependencies": {
     "express": "^4.21.2",

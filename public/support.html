@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<!-- support requests: students ask GSU Wellness for help, an admin assigns a therapist -->
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Get support | PantherWell</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+
+<body>
+
+  <header class="site-header">
+    <a class="brand" href="/">PantherWell</a>
+
+    <nav class="nav" aria-label="Main">
+      <a href="/index.html">Home</a>
+      <a href="/appointments.html">Therapists</a>
+      <a href="/wellness.html">Wellness</a>
+      <a href="/journal.html">Journal</a>
+      <a href="/events.html">Events</a>
+      <a href="/forum.html">Forum</a>
+      <a href="/support.html" aria-current="page">Support</a>
+    </nav>
+
+    <button id="theme_toggler" class="toggle-btn" type="button" aria-pressed="false">
+      Switch to dark theme
+    </button>
+  </header>
+
+  <main>
+    <section class="page-intro">
+      <h1>Get support</h1>
+      <p class="muted">
+        Tell GSU Wellness what is going on. An admin reads every request and connects you
+        with a therapist, who will reach out the way you prefer.
+      </p>
+    </section>
+
+    <!-- this form is not watched around the clock, so crisis numbers come first -->
+    <aside class="crisis-box" aria-label="Crisis help">
+      <strong>In danger or thinking about hurting yourself?</strong>
+      Do not wait for a reply here. Call or text <a href="tel:988">988</a> (Suicide and Crisis Lifeline),
+      or call <a href="tel:911">911</a>.
+    </aside>
+
+    <div class="layout">
+      <aside class="sidebar">
+        <form id="support_form" class="panel" novalidate>
+          <h2 id="support_form_title">New request</h2>
+
+          <label class="field">
+            <span>Subject</span>
+            <input type="text" name="subject" maxlength="150" required placeholder="A few words about what you need">
+          </label>
+
+          <fieldset class="field">
+            <legend>How urgent is it?</legend>
+            <div class="format-options">
+              <label><input type="radio" name="urgency" value="low"><span>Low</span></label>
+              <label><input type="radio" name="urgency" value="medium" checked><span>Medium</span></label>
+              <label><input type="radio" name="urgency" value="high"><span>High</span></label>
+              <label><input type="radio" name="urgency" value="urgent"><span>Urgent</span></label>
+            </div>
+          </fieldset>
+          <p id="urgent_hint" class="notice small" hidden>
+            Urgent requests go to the top of the list, but if you are in danger please call 988 now.
+          </p>
+
+          <label class="field">
+            <span>What is going on?</span>
+            <textarea name="message" rows="6" maxlength="5000" required></textarea>
+          </label>
+
+          <label class="field">
+            <span>How should we reach you? (optional)</span>
+            <input type="text" name="preferred_contact" maxlength="150" placeholder="E-mail, text, a good time to call...">
+          </label>
+
+          <p id="support_error" class="error" role="alert"></p>
+          <div class="form-actions">
+            <button id="support_save" class="primary-btn" type="submit">Send request</button>
+            <button id="support_cancel" class="toggle-btn" type="button" hidden>Cancel edit</button>
+          </div>
+        </form>
+      </aside>
+
+      <section aria-labelledby="requests_title">
+        <h2 id="requests_title" class="results-title">Your requests</h2>
+        <p class="muted small">You can change or delete a request until a therapist picks it up.</p>
+        <div id="requests" class="request-list"></div>
+      </section>
+    </div>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <footer class="site-footer">
+    <p>If you are in crisis, call or text 988 (Suicide and Crisis Lifeline). In an emergency, call 911.</p>
+  </footer>
+
+  <script src="script.js"></script>
+  <script src="support.js"></script>
+</body>
+</html>

@@ -12,13 +12,16 @@
 
   <!-- same top baras the landing page so the site feels consistent -->
   <header class="site-header">
-    <a class="brand" href="index.html">PantherWell</a>
+    <a class="brand" href="/">PantherWell</a>
 
     <nav class="nav" aria-label="Main">
-      <a href="index.html">Home</a>
-      <a href="appointments.html" aria-current="page">Find a therapist</a>
-      <a href="wellness.html">Wellness tracker</a>
-      <a href="journal.html">Journal</a>
+      <a href="/index.html">Home</a>
+      <a href="/appointments.html" aria-current="page">Therapists</a>
+      <a href="/wellness.html">Wellness</a>
+      <a href="/journal.html">Journal</a>
+      <a href="/events.html">Events</a>
+      <a href="/forum.html">Forum</a>
+      <a href="/support.html">Support</a>
     </nav>
 
     <button id="theme_toggler" class="toggle-btn" type="button" aria-pressed="false">
@@ -152,6 +155,33 @@
       <div class="dialog-actions">
         <button id="dialog_cancel" class="toggle-btn" type="button">Cancel</button>
         <button id="dialog_submit" class="primary-btn" type="submit">Request session</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- rating popup, opened from "Rate" on a past session -->
+  <dialog id="rating_dialog" aria-labelledby="rating_title">
+    <form id="rating_form" novalidate>
+      <h2 id="rating_title"></h2>
+      <fieldset>
+        <legend>Your rating</legend>
+        <div class="format-options star-options">
+          <label><input type="radio" name="stars" value="1"><span>1 &#9733;</span></label>
+          <label><input type="radio" name="stars" value="2"><span>2 &#9733;</span></label>
+          <label><input type="radio" name="stars" value="3"><span>3 &#9733;</span></label>
+          <label><input type="radio" name="stars" value="4"><span>4 &#9733;</span></label>
+          <label><input type="radio" name="stars" value="5"><span>5 &#9733;</span></label>
+        </div>
+      </fieldset>
+      <label class="field">
+        <span>Comment (optional, shown without your name)</span>
+        <textarea name="comment" rows="3" maxlength="500"></textarea>
+      </label>
+      <p id="rating_error" class="error" role="alert"></p>
+      <div class="dialog-actions">
+        <button id="rating_delete" class="danger-btn" type="button">Delete rating</button>
+        <button id="rating_cancel" class="toggle-btn" type="button">Cancel</button>
+        <button class="primary-btn" type="submit">Save rating</button>
       </div>
     </form>
   </dialog>

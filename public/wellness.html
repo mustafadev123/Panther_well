@@ -11,13 +11,16 @@
 <body>
 
   <header class="site-header">
-    <a class="brand" href="index.html">PantherWell</a>
+    <a class="brand" href="/">PantherWell</a>
 
     <nav class="nav" aria-label="Main">
-      <a href="index.html">Home</a>
-      <a href="appointments.html">Find a therapist</a>
-      <a href="wellness.html" aria-current="page">Wellness tracker</a>
-      <a href="journal.html">Journal</a>
+      <a href="/index.html">Home</a>
+      <a href="/appointments.html">Therapists</a>
+      <a href="/wellness.html" aria-current="page">Wellness</a>
+      <a href="/journal.html">Journal</a>
+      <a href="/events.html">Events</a>
+      <a href="/forum.html">Forum</a>
+      <a href="/support.html">Support</a>
     </nav>
 
     <!-- script.js looks for this id, so please do not rename it -->
@@ -94,6 +97,13 @@
             <button id="cancel_edit" class="toggle-btn" type="button" hidden>Cancel edit</button>
           </div>
         </form>
+
+        <!-- the student decides which of their therapists can see these logs -->
+        <section class="panel" aria-labelledby="share_title">
+          <h2 id="share_title">Share with your therapist</h2>
+          <p class="muted small">Nothing is shared unless you switch it on. You can stop at any time.</p>
+          <div id="share_list"></div>
+        </section>
       </aside>
 
       <!-- right side: every log the student has saved -->

@@ -14,7 +14,9 @@
     <a class="brand" href="/">PantherWell</a>
 
     <nav class="nav" aria-label="Main">
-      <a href="admin.html" aria-current="page">Admin dashboard</a>
+      <a href="/admin.html" aria-current="page">Admin</a>
+      <a href="/events.html">Events</a>
+      <a href="/forum.html">Forum</a>
     </nav>
 
     <!-- script.js looks for this id, so please do not rename it -->
@@ -36,12 +38,20 @@
       <div class="stat"><span class="stat-label">Students</span><span id="count_students" class="stat-value">-</span></div>
       <div class="stat"><span class="stat-label">Therapists</span><span id="count_therapists" class="stat-value">-</span></div>
       <div class="stat"><span class="stat-label">Waiting for approval</span><span id="count_pending" class="stat-value">-</span></div>
+      <div class="stat"><span class="stat-label">Support requests open</span><span id="count_support" class="stat-value">-</span></div>
     </section>
 
     <!-- therapists who signed up and are waiting for a decision -->
     <section class="panel admin-section" aria-labelledby="pending_title">
       <h2 id="pending_title">Therapists waiting for approval</h2>
       <div id="pending_list"></div>
+    </section>
+
+    <!-- support requests from students: assign each one to a therapist -->
+    <section class="panel admin-section" aria-labelledby="support_title">
+      <h2 id="support_title">Support requests</h2>
+      <p class="muted small">Most urgent first. Assigning a request lets that therapist see it and resolve it.</p>
+      <div id="support_list"></div>
     </section>
 
     <!-- every account, with role and status controls -->

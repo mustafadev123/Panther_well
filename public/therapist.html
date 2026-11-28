@@ -14,7 +14,9 @@
     <a class="brand" href="/">PantherWell</a>
 
     <nav class="nav" aria-label="Main">
-      <a href="therapist.html" aria-current="page">Dashboard</a>
+      <a href="/therapist.html" aria-current="page">Dashboard</a>
+      <a href="/events.html">Events</a>
+      <a href="/forum.html">Forum</a>
     </nav>
 
     <!-- script.js looks for this id, so please do not rename it -->
@@ -43,6 +45,7 @@
       <div class="stat"><span class="stat-label">Requests waiting</span><span id="count_requests" class="stat-value">-</span></div>
       <div class="stat"><span class="stat-label">Upcoming sessions</span><span id="count_upcoming" class="stat-value">-</span></div>
       <div class="stat"><span class="stat-label">Weekly hours offered</span><span id="count_hours" class="stat-value">-</span></div>
+      <div class="stat"><span class="stat-label">Support requests open</span><span id="count_support" class="stat-value">-</span></div>
     </section>
 
     <div class="layout">
@@ -79,8 +82,13 @@
         </section>
       </aside>
 
-      <!-- right side: the sessions students have booked -->
+      <!-- right side: support requests and the sessions students have booked -->
       <div>
+        <section class="panel admin-section" aria-labelledby="support_title">
+          <h2 id="support_title">Support requests assigned to you</h2>
+          <div id="support_list"></div>
+        </section>
+
         <section class="panel admin-section" aria-labelledby="requests_title">
           <h2 id="requests_title">Appointment requests</h2>
           <div id="requests_list"></div>
@@ -152,6 +160,45 @@
       <button id="profile_save" class="primary-btn" type="submit">Save profile</button>
     </form>
   </main>
+
+  <!-- private session notes and the AI summary for one appointment -->
+  <dialog id="notes_dialog" class="wide-dialog" aria-labelledby="notes_title">
+    <form id="notes_form" novalidate>
+      <h2 id="notes_title"></h2>
+      <p class="muted small">Only you can see these notes. The student cannot.</p>
+      <label class="field">
+        <span>Session notes</span>
+        <textarea name="notes" rows="8" maxlength="10000"></textarea>
+      </label>
+      <div class="form-actions">
+        <button class="primary-btn" type="submit">Save notes</button>
+        <button id="notes_delete" class="danger-btn" type="button">Delete notes</button>
+      </div>
+
+      <section class="ai-box" aria-labelledby="ai_title">
+        <div class="log-head">
+          <h3 id="ai_title">AI summary</h3>
+          <button id="ai_button" class="toggle-btn" type="button">Make AI summary</button>
+        </div>
+        <p id="ai_hint" class="muted small"></p>
+        <div id="ai_summary" class="ai-summary"></div>
+      </section>
+
+      <p id="notes_error" class="error" role="alert"></p>
+      <div class="dialog-actions">
+        <button id="notes_close" class="toggle-btn" type="button">Close</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- wellness logs a student chose to share with this therapist -->
+  <dialog id="wellness_dialog" class="wide-dialog" aria-labelledby="wellness_title">
+    <h2 id="wellness_title"></h2>
+    <div id="wellness_body"></div>
+    <div class="dialog-actions">
+      <button id="wellness_close" class="toggle-btn" type="button">Close</button>
+    </div>
+  </dialog>
 
   <!-- small message that pops up after a change -->
   <div id="toast" class="toast" role="status" aria-live="polite"></div>

@@ -43,6 +43,7 @@ const pageRoles = {
 	"/appointments.html": ["student"],
 	"/wellness.html": ["student"],
 	"/journal.html": ["student"],
+	"/support.html": ["student"],
 	"/therapist.html": ["therapist"],
 	"/admin.html": ["admin"]
 };
@@ -323,10 +324,12 @@ app.get("/me", function(req, res)
 });
 
 //the main links for each role, used on pages the server builds (like the profile page)
+//(public/script.js has the same lists for the static pages)
 const navByRole = {
-	student: [["/index.html", "Home"], ["/appointments.html", "Find a therapist"], ["/wellness.html", "Wellness tracker"], ["/journal.html", "Journal"]],
-	therapist: [["/therapist.html", "Dashboard"]],
-	admin: [["/admin.html", "Admin dashboard"]]
+	student: [["/index.html", "Home"], ["/appointments.html", "Therapists"], ["/wellness.html", "Wellness"], ["/journal.html", "Journal"],
+		["/events.html", "Events"], ["/forum.html", "Forum"], ["/support.html", "Support"]],
+	therapist: [["/therapist.html", "Dashboard"], ["/events.html", "Events"], ["/forum.html", "Forum"]],
+	admin: [["/admin.html", "Admin"], ["/events.html", "Events"], ["/forum.html", "Forum"]]
 };
 
 function navLinks(role)
@@ -837,10 +840,11 @@ app.get("/api/appointments", requireRole("student"), function(req, res)
 	let sql = `SELECT a.appointment_id, a.therapist_id, DATE_FORMAT(a.appt_date, '%Y-%m-%d') AS appt_date,
 			TIME_FORMAT(a.start_time, '%H:%i') AS start_time, a.format, a.status, a.student_note,
 			CONCAT(u.first_name, ' ', u.last_name) AS therapist_name, p.credentials,
-			a.appt_date < CURDATE() AS is_past
+			a.appt_date < CURDATE() AS is_past, mr.stars AS my_stars, mr.comment AS my_comment
 		FROM appointments a
 		JOIN users u ON u.user_id = a.therapist_id
 		LEFT JOIN therapist_profiles p ON p.therapist_id = a.therapist_id
+		LEFT JOIN therapist_ratings mr ON mr.therapist_id = a.therapist_id AND mr.student_id = a.student_id
 		WHERE a.student_id = ? ORDER BY a.appt_date, a.start_time`;
 	conn.query(sql, [req.session.userId], function(err, rows)
 	{
@@ -1096,7 +1100,9 @@ app.get("/api/therapist/appointments", requireRole("therapist"), function(req, r
 	let sql = `SELECT a.appointment_id, DATE_FORMAT(a.appt_date, '%Y-%m-%d') AS appt_date,
 			TIME_FORMAT(a.start_time, '%H:%i') AS start_time, a.format, a.status, a.student_note,
 			CONCAT(IFNULL(u.first_name, u.username), ' ', IFNULL(u.last_name, '')) AS student_name, u.email AS student_email,
-			a.appt_date < CURDATE() AS is_past
+			a.appt_date < CURDATE() AS is_past, a.student_id,
+			EXISTS(SELECT 1 FROM wellness_shares ws WHERE ws.student_id = a.student_id AND ws.therapist_id = a.therapist_id) AS wellness_shared,
+			EXISTS(SELECT 1 FROM session_notes n WHERE n.appointment_id = a.appointment_id) AS has_notes
 		FROM appointments a JOIN users u ON u.user_id = a.student_id
 		WHERE a.therapist_id = ? ORDER BY a.appt_date, a.start_time`;
 	conn.query(sql, [req.session.userId], function(err, rows)
@@ -1106,7 +1112,13 @@ app.get("/api/therapist/appointments", requireRole("therapist"), function(req, r
 			console.log("There was an error loading therapist appointments", err);
 			return res.status(500).json({ error: "Could not load appointments. Please try again." });
 		}
-		rows.forEach(function(r) { r.is_past = Boolean(r.is_past); r.student_name = r.student_name.trim(); });
+		rows.forEach(function(r)
+		{
+			r.is_past = Boolean(r.is_past);
+			r.student_name = r.student_name.trim();
+			r.wellness_shared = Boolean(r.wellness_shared);
+			r.has_notes = Boolean(r.has_notes);
+		});
 		res.json(rows);
 	});
 });
@@ -1229,6 +1241,960 @@ app.delete("/api/journal/:id", requireRole("student"), function(req, res)
 		if(result.affectedRows === 0)
 			return res.status(404).json({ error: "That entry was not found." });
 		res.json({ deleted: true });
+	});
+});
+
+/* ----------------------------------------------------------
+   GSU wellness events
+   Anyone can see events (no login needed). Only admins can
+   create, change or delete them. Logged in users can RSVP.
+   ---------------------------------------------------------- */
+const eventCategories = ["Mindfulness", "Fitness", "Workshop", "Support group", "Social", "Other"];
+
+//true for "2026-12-01T14:30", the format a datetime-local input sends
+function isDateTimeString(value)
+{
+	value = String(value || "");
+	return /^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d$/.test(value) && isDateString(value.slice(0, 10));
+}
+
+//checks the event form, returns { error } or { values }
+function readEvent(body)
+{
+	let title = String(body.title || "").trim();
+	let description = String(body.description || "").trim();
+	let location = String(body.location || "").trim();
+	let pinUrl = String(body.pin_url || "").trim();
+	let endsAt = String(body.ends_at || "");
+
+	if(!title || title.length > 150)
+		return { error: "Please give the event a title (at most 150 characters)." };
+	if(description.length > 5000)
+		return { error: "The description can be at most 5000 characters." };
+	if(!eventCategories.includes(body.category))
+		return { error: "Please pick a category." };
+	if(!location || location.length > 150)
+		return { error: "Please say where the event is (at most 150 characters)." };
+	if(!isDateTimeString(body.starts_at))
+		return { error: "Please pick when the event starts." };
+	if(endsAt && !isDateTimeString(endsAt))
+		return { error: "Please pick a valid end time, or leave it empty." };
+	if(endsAt && endsAt <= body.starts_at)
+		return { error: "The event has to end after it starts." };
+	//only real web links, so a "javascript:" link can never end up on the page
+	if(pinUrl && (!/^https?:\/\/\S+$/i.test(pinUrl) || pinUrl.length > 300))
+		return { error: "The PIN link must start with https:// (at most 300 characters)." };
+
+	return { values: [title, description || null, body.category, location, body.starts_at, endsAt || null, pinUrl || null] };
+}
+
+//READ: every event with how many people are going (and whether you are)
+app.get("/api/events", function(req, res)
+{
+	let sql = `SELECT e.event_id, e.title, e.description, e.category, e.location, e.pin_url,
+			DATE_FORMAT(e.starts_at, '%Y-%m-%dT%H:%i') AS starts_at,
+			DATE_FORMAT(e.ends_at, '%Y-%m-%dT%H:%i') AS ends_at,
+			IFNULL(e.ends_at, e.starts_at) < NOW() AS is_past,
+			(SELECT COUNT(*) FROM event_rsvps r WHERE r.event_id = e.event_id) AS going_count,
+			EXISTS(SELECT 1 FROM event_rsvps r WHERE r.event_id = e.event_id AND r.user_id = ?) AS going
+		FROM events e ORDER BY e.starts_at`;
+	conn.query(sql, [req.session.userId || 0], function(err, rows)
+	{
+		if(err)
+		{
+			console.log("There was an error loading events", err);
+			return res.status(500).json({ error: "Could not load events. Please try again." });
+		}
+		rows.forEach(function(r) { r.is_past = Boolean(r.is_past); r.going = Boolean(r.going); });
+		res.json({ events: rows, canManage: req.session.role === "admin", loggedIn: Boolean(req.session.userId) });
+	});
+});
+
+//CREATE: admins add an event
+app.post("/api/events", requireRole("admin"), function(req, res)
+{
+	let checked = readEvent(req.body);
+	if(checked.error)
+		return res.status(400).json({ error: checked.error });
+	let sql = `INSERT INTO events (title, description, category, location, starts_at, ends_at, pin_url, created_by)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`;
+	conn.query(sql, checked.values.concat(req.session.userId), function(err, result)
+	{
+		if(err)
+		{
+			console.log("There was an error adding an event", err);
+			return res.status(500).json({ error: "Could not add the event. Please try again." });
+		}
+		res.status(201).json({ event_id: result.insertId });
+	});
+});
+
+//UPDATE: admins change an event
+app.put("/api/events/:id", requireRole("admin"), function(req, res)
+{
+	let checked = readEvent(req.body);
+	if(checked.error)
+		return res.status(400).json({ error: checked.error });
+	let sql = `UPDATE events SET title = ?, description = ?, category = ?, location = ?, starts_at = ?, ends_at = ?, pin_url = ?
+		WHERE event_id = ?`;
+	conn.query(sql, checked.values.concat(req.params.id), function(err, result)
+	{
+		if(err)
+		{
+			console.log("There was an error updating an event", err);
+			return res.status(500).json({ error: "Could not update the event. Please try again." });
+		}
+		if(result.affectedRows === 0)
+			return res.status(404).json({ error: "That event was not found." });
+		res.json({ updated: true });
+	});
+});
+
+//DELETE: admins remove an event (its RSVPs go with it)
+app.delete("/api/events/:id", requireRole("admin"), function(req, res)
+{
+	conn.query("DELETE FROM events WHERE event_id = ?", [req.params.id], function(err, result)
+	{
+		if(err)
+		{
+			console.log("There was an error deleting an event", err);
+			return res.status(500).json({ error: "Could not delete the event. Please try again." });
+		}
+		if(result.affectedRows === 0)
+			return res.status(404).json({ error: "That event was not found." });
+		res.json({ deleted: true });
+	});
+});
+
+//RSVP: any logged in user says they are going (only to events that have not happened yet)
+app.post("/api/events/:id/rsvp", requireLogin, function(req, res)
+{
+	let sql = `INSERT IGNORE INTO event_rsvps (event_id, user_id)
+		SELECT event_id, ? FROM events WHERE event_id = ? AND IFNULL(ends_at, starts_at) >= NOW()`;
+	conn.query(sql, [req.session.userId, req.params.id], function(err, result)
+	{
+		if(err)
+		{
+			console.log("There was an error saving an RSVP", err);
+			return res.status(500).json({ error: "Could not save your RSVP. Please try again." });
+		}
+		//0 rows means the event is over or does not exist (or you were already going, which is fine)
+		conn.query("SELECT IFNULL(ends_at, starts_at) < NOW() AS is_over FROM events WHERE event_id = ?", [req.params.id], function(err, rows)
+		{
+			if(!err && rows.length === 0)
+				return res.status(404).json({ error: "That event was not found." });
+			if(!err && rows[0].is_over)
+				return res.status(400).json({ error: "That event has already happened." });
+			res.json({ going: true });
+		});
+	});
+});
+
+//un-RSVP
+app.delete("/api/events/:id/rsvp", requireLogin, function(req, res)
+{
+	conn.query("DELETE FROM event_rsvps WHERE event_id = ? AND user_id = ?", [req.params.id, req.session.userId], function(err)
+	{
+		if(err)
+		{
+			console.log("There was an error removing an RSVP", err);
+			return res.status(500).json({ error: "Could not update your RSVP. Please try again." });
+		}
+		res.json({ going: false });
+	});
+});
+
+/* ----------------------------------------------------------
+   Community forum
+   Anyone can read posts and comments. Logged in users can
+   post, comment, like and repost, and change or delete their
+   own. Admins can delete anything (moderation).
+   ---------------------------------------------------------- */
+const forumCategories = ["General", "Stress", "Sleep", "Relationships", "Academics", "Wins"];
+
+//the name shown on a post or comment
+//anonymous posts show "Anonymous" to everyone except the author and admins
+function authorName(row, viewerId, viewerRole)
+{
+	let realName = row.first_name ? row.first_name + " " + (row.last_name ? row.last_name.charAt(0) + "." : "") : row.username;
+	if(!row.is_anonymous)
+		return realName.trim();
+	if(row.user_id === viewerId)
+		return "Anonymous (you)";
+	if(viewerRole === "admin")
+		return "Anonymous (" + realName.trim() + ")";
+	return "Anonymous";
+}
+
+//READ: every post, newest first, with counts and the original post for reposts
+app.get("/api/forum/posts", function(req, res)
+{
+	let me = req.session.userId || 0;
+	let sql = `SELECT p.post_id, p.user_id, p.title, p.body, p.category, p.is_anonymous, p.repost_of, p.created_at, p.updated_at,
+			u.username, u.first_name, u.last_name, u.role,
+			(SELECT COUNT(*) FROM post_likes l WHERE l.post_id = p.post_id) AS like_count,
+			(SELECT COUNT(*) FROM forum_comments c WHERE c.post_id = p.post_id) AS comment_count,
+			(SELECT COUNT(*) FROM forum_posts r WHERE r.repost_of = p.post_id) AS repost_count,
+			EXISTS(SELECT 1 FROM post_likes l WHERE l.post_id = p.post_id AND l.user_id = ?) AS liked,
+			EXISTS(SELECT 1 FROM forum_posts r WHERE r.repost_of = p.post_id AND r.user_id = ?) AS reposted,
+			o.user_id AS o_user_id, o.title AS o_title, o.body AS o_body, o.category AS o_category,
+			o.is_anonymous AS o_is_anonymous, o.created_at AS o_created_at,
+			ou.username AS o_username, ou.first_name AS o_first_name, ou.last_name AS o_last_name, ou.role AS o_role
+		FROM forum_posts p
+		JOIN users u ON u.user_id = p.user_id
+		LEFT JOIN forum_posts o ON o.post_id = p.repost_of
+		LEFT JOIN users ou ON ou.user_id = o.user_id
+		ORDER BY p.created_at DESC, p.post_id DESC`;
+	conn.query(sql, [me, me], function(err, rows)
+	{
+		if(err)
+		{
+			console.log("There was an error loading the forum", err);
+			return res.status(500).json({ error: "Could not load the forum. Please try again." });
+		}
+		let role = req.session.role;
+		res.json({
+			loggedIn: Boolean(req.session.userId),
+			posts: rows.map(function(r)
+			{
+				let post = {
+					post_id: r.post_id, title: r.title, body: r.body, category: r.category,
+					is_anonymous: Boolean(r.is_anonymous), created_at: r.created_at,
+					edited: r.updated_at - r.created_at > 60000,
+					author: authorName(r, me, role),
+					author_role: r.is_anonymous ? null : r.role, //shows a "Therapist" badge
+					like_count: r.like_count, comment_count: r.comment_count, repost_count: r.repost_count,
+					liked: Boolean(r.liked), reposted: Boolean(r.reposted),
+					mine: r.user_id === me,
+					can_delete: r.user_id === me || role === "admin",
+					repost_of: null
+				};
+				if(r.repost_of)
+					post.repost_of = {
+						post_id: r.repost_of, title: r.o_title, body: r.o_body, category: r.o_category, created_at: r.o_created_at,
+						author: authorName({ user_id: r.o_user_id, username: r.o_username, first_name: r.o_first_name,
+							last_name: r.o_last_name, is_anonymous: r.o_is_anonymous }, me, role),
+						author_role: r.o_is_anonymous ? null : r.o_role
+					};
+				return post;
+			})
+		});
+	});
+});
+
+//checks a post or comment form; reposts and comments have no title
+function readForumText(body, needsTitle, maxLength)
+{
+	let title = String(body.title || "").trim();
+	let text = String(body.body || "").trim();
+	if(needsTitle && (!title || title.length > 150))
+		return { error: "Please give your post a title (at most 150 characters)." };
+	if(needsTitle && !text)
+		return { error: "Please write something in your post." };
+	if(text.length > maxLength)
+		return { error: "That is too long (at most " + maxLength + " characters)." };
+	if(needsTitle && !forumCategories.includes(body.category))
+		return { error: "Please pick a topic." };
+	return { title: title, body: text, category: body.category, anonymous: Boolean(body.is_anonymous) };
+}
+
+//CREATE: a new post
+app.post("/api/forum/posts", requireLogin, function(req, res)
+{
+	let p = readForumText(req.body, true, 5000);
+	if(p.error)
+		return res.status(400).json({ error: p.error });
+	let sql = "INSERT INTO forum_posts (user_id, title, body, category, is_anonymous) VALUES (?, ?, ?, ?, ?)";
+	conn.query(sql, [req.session.userId, p.title, p.body, p.category, p.anonymous], function(err, result)
+	{
+		if(err)
+		{
+			console.log("There was an error adding a post", err);
+			return res.status(500).json({ error: "Could not post. Please try again." });
+		}
+		res.status(201).json({ post_id: result.insertId });
+	});
+});
+
+//CREATE: repost someone's post to the feed, with an optional thought of your own
+app.post("/api/forum/posts/:id/repost", requireLogin, function(req, res)
+{
+	let p = readForumText(req.body, false, 1000);
+	if(p.error)
+		return res.status(400).json({ error: p.error });
+	//reposting a repost shares the original instead
+	conn.query("SELECT post_id, repost_of FROM forum_posts WHERE post_id = ?", [req.params.id], function(err, rows)
+	{
+		if(err || rows.length === 0)
+		{
+			if(err) console.log("There was an error finding a post to repost", err);
+			return res.status(err ? 500 : 404).json({ error: err ? "Could not repost. Please try again." : "That post was not found." });
+		}
+		let originalId = rows[0].repost_of || rows[0].post_id;
+		let sql = "INSERT INTO forum_posts (user_id, body, category, is_anonymous, repost_of) VALUES (?, ?, 'General', ?, ?)";
+		conn.query(sql, [req.session.userId, p.body, p.anonymous, originalId], function(err, result)
+		{
+			if(err)
+			{
+				if(err.code === "ER_DUP_ENTRY")
+					return res.status(409).json({ error: "You already reposted that." });
+				console.log("There was an error reposting", err);
+				return res.status(500).json({ error: "Could not repost. Please try again." });
+			}
+			res.status(201).json({ post_id: result.insertId });
+		});
+	});
+});
+
+//UPDATE: change your own post (a repost only has its own short text)
+app.put("/api/forum/posts/:id", requireLogin, function(req, res)
+{
+	conn.query("SELECT repost_of FROM forum_posts WHERE post_id = ? AND user_id = ?", [req.params.id, req.session.userId], function(err, rows)
+	{
+		if(err)
+		{
+			console.log("There was an error loading a post", err);
+			return res.status(500).json({ error: "Could not update the post. Please try again." });
+		}
+		if(rows.length === 0)
+			return res.status(404).json({ error: "That post was not found, or it is not yours." });
+		let isRepost = Boolean(rows[0].repost_of);
+		let p = readForumText(req.body, !isRepost, isRepost ? 1000 : 5000);
+		if(p.error)
+			return res.status(400).json({ error: p.error });
+		let sql = isRepost
+			? "UPDATE forum_posts SET body = ?, is_anonymous = ? WHERE post_id = ? AND user_id = ?"
+			: "UPDATE forum_posts SET title = ?, body = ?, category = ?, is_anonymous = ? WHERE post_id = ? AND user_id = ?";
+		let values = isRepost
+			? [p.body, p.anonymous, req.params.id, req.session.userId]
+			: [p.title, p.body, p.category, p.anonymous, req.params.id, req.session.userId];
+		conn.query(sql, values, function(err)
+		{
+			if(err)
+			{
+				console.log("There was an error updating a post", err);
+				return res.status(500).json({ error: "Could not update the post. Please try again." });
+			}
+			res.json({ updated: true });
+		});
+	});
+});
+
+//DELETE: your own post, or any post if you are an admin (comments, likes and reposts go with it)
+app.delete("/api/forum/posts/:id", requireLogin, function(req, res)
+{
+	let isAdmin = req.session.role === "admin";
+	let sql = isAdmin ? "DELETE FROM forum_posts WHERE post_id = ?" : "DELETE FROM forum_posts WHERE post_id = ? AND user_id = ?";
+	conn.query(sql, isAdmin ? [req.params.id] : [req.params.id, req.session.userId], function(err, result)
+	{
+		if(err)
+		{
+			console.log("There was an error deleting a post", err);
+			return res.status(500).json({ error: "Could not delete the post. Please try again." });
+		}
+		if(result.affectedRows === 0)
+			return res.status(404).json({ error: "That post was not found, or it is not yours." });
+		res.json({ deleted: true });
+	});
+});
+
+//like and unlike
+app.post("/api/forum/posts/:id/like", requireLogin, function(req, res)
+{
+	let sql = "INSERT IGNORE INTO post_likes (post_id, user_id) SELECT post_id, ? FROM forum_posts WHERE post_id = ?";
+	conn.query(sql, [req.session.userId, req.params.id], function(err)
+	{
+		if(err)
+		{
+			console.log("There was an error liking a post", err);
+			return res.status(500).json({ error: "Could not like the post. Please try again." });
+		}
+		res.json({ liked: true });
+	});
+});
+
+app.delete("/api/forum/posts/:id/like", requireLogin, function(req, res)
+{
+	conn.query("DELETE FROM post_likes WHERE post_id = ? AND user_id = ?", [req.params.id, req.session.userId], function(err)
+	{
+		if(err)
+		{
+			console.log("There was an error unliking a post", err);
+			return res.status(500).json({ error: "Could not update the like. Please try again." });
+		}
+		res.json({ liked: false });
+	});
+});
+
+//READ: the comments on one post, oldest first (anyone can read them)
+app.get("/api/forum/posts/:id/comments", function(req, res)
+{
+	let me = req.session.userId || 0;
+	let sql = `SELECT c.comment_id, c.user_id, c.body, c.is_anonymous, c.created_at, c.updated_at,
+			u.username, u.first_name, u.last_name, u.role
+		FROM forum_comments c JOIN users u ON u.user_id = c.user_id
+		WHERE c.post_id = ? ORDER BY c.created_at, c.comment_id`;
+	conn.query(sql, [req.params.id], function(err, rows)
+	{
+		if(err)
+		{
+			console.log("There was an error loading comments", err);
+			return res.status(500).json({ error: "Could not load comments. Please try again." });
+		}
+		res.json(rows.map(function(c)
+		{
+			return {
+				comment_id: c.comment_id, body: c.body, is_anonymous: Boolean(c.is_anonymous), created_at: c.created_at,
+				edited: c.updated_at - c.created_at > 60000,
+				author: authorName(c, me, req.session.role),
+				author_role: c.is_anonymous ? null : c.role,
+				mine: c.user_id === me,
+				can_delete: c.user_id === me || req.session.role === "admin"
+			};
+		}));
+	});
+});
+
+//CREATE: comment on a post
+app.post("/api/forum/posts/:id/comments", requireLogin, function(req, res)
+{
+	let text = String(req.body.body || "").trim();
+	if(!text || text.length > 2000)
+		return res.status(400).json({ error: "Comments need some text (at most 2000 characters)." });
+	let sql = `INSERT INTO forum_comments (post_id, user_id, body, is_anonymous)
+		SELECT post_id, ?, ?, ? FROM forum_posts WHERE post_id = ?`;
+	conn.query(sql, [req.session.userId, text, Boolean(req.body.is_anonymous), req.params.id], function(err, result)
+	{
+		if(err)
+		{
+			console.log("There was an error adding a comment", err);
+			return res.status(500).json({ error: "Could not add your comment. Please try again." });
+		}
+		if(result.affectedRows === 0)
+			return res.status(404).json({ error: "That post was not found." });
+		res.status(201).json({ comment_id: result.insertId });
+	});
+});
+
+//UPDATE: change your own comment
+app.put("/api/forum/comments/:id", requireLogin, function(req, res)
+{
+	let text = String(req.body.body || "").trim();
+	if(!text || text.length > 2000)
+		return res.status(400).json({ error: "Comments need some text (at most 2000 characters)." });
+	let sql = "UPDATE forum_comments SET body = ?, is_anonymous = ? WHERE comment_id = ? AND user_id = ?";
+	conn.query(sql, [text, Boolean(req.body.is_anonymous), req.params.id, req.session.userId], function(err, result)
+	{
+		if(err)
+		{
+			console.log("There was an error updating a comment", err);
+			return res.status(500).json({ error: "Could not update your comment. Please try again." });
+		}
+		if(result.affectedRows === 0)
+			return res.status(404).json({ error: "That comment was not found, or it is not yours." });
+		res.json({ updated: true });
+	});
+});
+
+//DELETE: your own comment, or any comment if you are an admin
+app.delete("/api/forum/comments/:id", requireLogin, function(req, res)
+{
+	let isAdmin = req.session.role === "admin";
+	let sql = isAdmin ? "DELETE FROM forum_comments WHERE comment_id = ?" : "DELETE FROM forum_comments WHERE comment_id = ? AND user_id = ?";
+	conn.query(sql, isAdmin ? [req.params.id] : [req.params.id, req.session.userId], function(err, result)
+	{
+		if(err)
+		{
+			console.log("There was an error deleting a comment", err);
+			return res.status(500).json({ error: "Could not delete the comment. Please try again." });
+		}
+		if(result.affectedRows === 0)
+			return res.status(404).json({ error: "That comment was not found, or it is not yours." });
+		res.json({ deleted: true });
+	});
+});
+
+/* ----------------------------------------------------------
+   Ratings: students rate therapists they have had a session with
+   ---------------------------------------------------------- */
+
+//CREATE or UPDATE your rating of a therapist (one rating per student per therapist)
+app.put("/api/ratings/:therapistId", requireRole("student"), function(req, res)
+{
+	let comment = String(req.body.comment || "").trim();
+	if(!inRange(req.body.stars, 1, 5, true))
+		return res.status(400).json({ error: "Please pick 1 to 5 stars." });
+	if(comment.length > 500)
+		return res.status(400).json({ error: "Your comment can be at most 500 characters." });
+
+	//only after a confirmed session that has already happened
+	let checkSql = `SELECT 1 FROM appointments WHERE student_id = ? AND therapist_id = ? AND status = 'confirmed' AND appt_date < CURDATE() LIMIT 1`;
+	conn.query(checkSql, [req.session.userId, req.params.therapistId], function(err, rows)
+	{
+		if(err)
+		{
+			console.log("There was an error checking sessions for a rating", err);
+			return res.status(500).json({ error: "Could not save your rating. Please try again." });
+		}
+		if(rows.length === 0)
+			return res.status(403).json({ error: "You can rate a therapist after you have had a session with them." });
+		let sql = `INSERT INTO therapist_ratings (therapist_id, student_id, stars, comment) VALUES (?, ?, ?, ?)
+			ON DUPLICATE KEY UPDATE stars = VALUES(stars), comment = VALUES(comment)`;
+		conn.query(sql, [req.params.therapistId, req.session.userId, Number(req.body.stars), comment || null], function(err)
+		{
+			if(err)
+			{
+				console.log("There was an error saving a rating", err);
+				return res.status(500).json({ error: "Could not save your rating. Please try again." });
+			}
+			res.json({ saved: true });
+		});
+	});
+});
+
+//DELETE your rating of a therapist
+app.delete("/api/ratings/:therapistId", requireRole("student"), function(req, res)
+{
+	conn.query("DELETE FROM therapist_ratings WHERE therapist_id = ? AND student_id = ?", [req.params.therapistId, req.session.userId], function(err, result)
+	{
+		if(err)
+		{
+			console.log("There was an error deleting a rating", err);
+			return res.status(500).json({ error: "Could not delete your rating. Please try again." });
+		}
+		if(result.affectedRows === 0)
+			return res.status(404).json({ error: "You have not rated that therapist." });
+		res.json({ deleted: true });
+	});
+});
+
+/* ----------------------------------------------------------
+   Sharing wellness data with a therapist
+   Students choose, per therapist, whether that therapist can
+   see their wellness logs. Nothing is shared by default.
+   ---------------------------------------------------------- */
+
+//READ: therapists the student has booked with, and whether each one can see their logs
+app.get("/api/wellness/shares", requireRole("student"), function(req, res)
+{
+	let me = req.session.userId;
+	let sql = `SELECT u.user_id AS therapist_id, CONCAT(u.first_name, ' ', u.last_name) AS name,
+			EXISTS(SELECT 1 FROM wellness_shares ws WHERE ws.student_id = ? AND ws.therapist_id = u.user_id) AS shared
+		FROM users u
+		WHERE u.role = 'therapist' AND (
+			u.user_id IN (SELECT therapist_id FROM appointments WHERE student_id = ? AND status IN ('requested', 'confirmed'))
+			OR u.user_id IN (SELECT therapist_id FROM wellness_shares WHERE student_id = ?))
+		ORDER BY name`;
+	conn.query(sql, [me, me, me], function(err, rows)
+	{
+		if(err)
+		{
+			console.log("There was an error loading wellness shares", err);
+			return res.status(500).json({ error: "Could not load your sharing settings." });
+		}
+		rows.forEach(function(r) { r.shared = Boolean(r.shared); });
+		res.json(rows);
+	});
+});
+
+//CREATE: start sharing with a therapist you have booked
+app.put("/api/wellness/shares/:therapistId", requireRole("student"), function(req, res)
+{
+	let checkSql = "SELECT 1 FROM appointments WHERE student_id = ? AND therapist_id = ? AND status IN ('requested', 'confirmed') LIMIT 1";
+	conn.query(checkSql, [req.session.userId, req.params.therapistId], function(err, rows)
+	{
+		if(err)
+		{
+			console.log("There was an error checking a share", err);
+			return res.status(500).json({ error: "Could not update sharing. Please try again." });
+		}
+		if(rows.length === 0)
+			return res.status(403).json({ error: "You can only share with a therapist you have booked." });
+		conn.query("INSERT IGNORE INTO wellness_shares (student_id, therapist_id) VALUES (?, ?)", [req.session.userId, req.params.therapistId], function(err)
+		{
+			if(err)
+			{
+				console.log("There was an error sharing wellness data", err);
+				return res.status(500).json({ error: "Could not update sharing. Please try again." });
+			}
+			res.json({ shared: true });
+		});
+	});
+});
+
+//DELETE: stop sharing
+app.delete("/api/wellness/shares/:therapistId", requireRole("student"), function(req, res)
+{
+	conn.query("DELETE FROM wellness_shares WHERE student_id = ? AND therapist_id = ?", [req.session.userId, req.params.therapistId], function(err)
+	{
+		if(err)
+		{
+			console.log("There was an error stopping a share", err);
+			return res.status(500).json({ error: "Could not update sharing. Please try again." });
+		}
+		res.json({ shared: false });
+	});
+});
+
+//a therapist reads the logs of a student who shared them (403 for anyone else)
+app.get("/api/therapist/students/:studentId/wellness", requireRole("therapist"), function(req, res)
+{
+	let checkSql = `SELECT CONCAT(u.first_name, ' ', u.last_name) AS name FROM wellness_shares ws
+		JOIN users u ON u.user_id = ws.student_id WHERE ws.student_id = ? AND ws.therapist_id = ?`;
+	conn.query(checkSql, [req.params.studentId, req.session.userId], function(err, rows)
+	{
+		if(err)
+		{
+			console.log("There was an error checking shared wellness data", err);
+			return res.status(500).json({ error: "Could not load wellness data." });
+		}
+		if(rows.length === 0)
+			return res.status(403).json({ error: "This student has not shared their wellness data with you." });
+		let sql = `SELECT DATE_FORMAT(log_date, '%Y-%m-%d') AS log_date, sleep_hours, exercise_minutes, meditation_minutes, stress_level, notes
+			FROM wellness_logs WHERE user_id = ? ORDER BY log_date DESC LIMIT 30`;
+		conn.query(sql, [req.params.studentId], function(err, logs)
+		{
+			if(err)
+			{
+				console.log("There was an error loading shared logs", err);
+				return res.status(500).json({ error: "Could not load wellness data." });
+			}
+			res.json({ name: rows[0].name, logs: logs });
+		});
+	});
+});
+
+/* ----------------------------------------------------------
+   Session notes and the AI summary
+   Notes belong to the therapist of a confirmed appointment.
+   The summary is made by the OpenAI API: the key is read from
+   the OPENAI_API_KEY environment variable (put it in .env),
+   it is never sent to the browser.
+   ---------------------------------------------------------- */
+const openaiKey = process.env.OPENAI_API_KEY || "";
+const openaiModel = process.env.OPENAI_MODEL || "gpt-4o-mini";
+const openaiBaseUrl = (process.env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/$/, "");
+
+//asks OpenAI for a short summary of a therapist's notes, gives back the text
+async function summarizeNotes(notes)
+{
+	let response = await fetch(openaiBaseUrl + "/chat/completions", {
+		method: "POST",
+		headers: { "Authorization": "Bearer " + openaiKey, "Content-Type": "application/json" },
+		body: JSON.stringify({
+			model: openaiModel,
+			temperature: 0.2,
+			max_tokens: 350,
+			messages: [
+				{ role: "system", content: "You help a licensed counselor keep records. Summarize the counselor's private session notes " +
+					"in 3 to 5 short bullet points: main concerns, what was discussed, any risk or safety indicators the notes mention " +
+					"(say 'none noted' if there are none), and agreed next steps. Use only what is in the notes. Do not add diagnoses or advice." },
+				{ role: "user", content: notes }
+			]
+		}),
+		signal: AbortSignal.timeout(30000) //give up after 30 seconds
+	});
+	let data = await response.json().catch(function() { return {}; });
+	if(!response.ok)
+	{
+		//log OpenAI's reason on the server, but never the key
+		console.log("OpenAI request failed", response.status, data.error ? data.error.message : "");
+		throw new Error(response.status === 401 ? "The OpenAI API key was not accepted." : "The AI service did not answer. Please try again.");
+	}
+	let text = data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+	if(!text)
+		throw new Error("The AI service sent back an empty summary.");
+	return text.trim();
+}
+
+//only the therapist of a confirmed appointment can see or change its notes
+function findNotes(req, done)
+{
+	let sql = `SELECT a.appointment_id, a.status, n.notes, n.ai_summary, n.notes_updated_at, n.summary_at
+		FROM appointments a LEFT JOIN session_notes n ON n.appointment_id = a.appointment_id
+		WHERE a.appointment_id = ? AND a.therapist_id = ?`;
+	conn.query(sql, [req.params.appointmentId, req.session.userId], function(err, rows)
+	{
+		if(err)
+		{
+			console.log("There was an error loading session notes", err);
+			return done({ status: 500, error: "Could not load the notes. Please try again." });
+		}
+		if(rows.length === 0)
+			return done({ status: 404, error: "That appointment was not found." });
+		if(rows[0].status !== "confirmed")
+			return done({ status: 400, error: "Notes are only for confirmed sessions." });
+		done(null, rows[0]);
+	});
+}
+
+//READ
+app.get("/api/therapist/notes/:appointmentId", requireRole("therapist"), function(req, res)
+{
+	findNotes(req, function(problem, row)
+	{
+		if(problem)
+			return res.status(problem.status).json({ error: problem.error });
+		res.json({
+			notes: row.notes || "",
+			ai_summary: row.ai_summary,
+			summary_at: row.summary_at,
+			//the summary was made before the notes last changed
+			stale: Boolean(row.ai_summary && row.summary_at < row.notes_updated_at),
+			ai_enabled: Boolean(openaiKey)
+		});
+	});
+});
+
+//CREATE or UPDATE
+app.put("/api/therapist/notes/:appointmentId", requireRole("therapist"), function(req, res)
+{
+	let notes = String(req.body.notes || "").trim();
+	if(!notes || notes.length > 10000)
+		return res.status(400).json({ error: "Notes need some text (at most 10,000 characters)." });
+	findNotes(req, function(problem)
+	{
+		if(problem)
+			return res.status(problem.status).json({ error: problem.error });
+		let sql = `INSERT INTO session_notes (appointment_id, therapist_id, notes, notes_updated_at) VALUES (?, ?, ?, NOW())
+			ON DUPLICATE KEY UPDATE notes_updated_at = IF(notes = VALUES(notes), notes_updated_at, NOW()), notes = VALUES(notes)`;
+		//(the time check comes first: once notes is replaced it would always look unchanged)
+		conn.query(sql, [req.params.appointmentId, req.session.userId, notes], function(err)
+		{
+			if(err)
+			{
+				console.log("There was an error saving session notes", err);
+				return res.status(500).json({ error: "Could not save the notes. Please try again." });
+			}
+			res.json({ saved: true });
+		});
+	});
+});
+
+//DELETE (the summary goes with the notes)
+app.delete("/api/therapist/notes/:appointmentId", requireRole("therapist"), function(req, res)
+{
+	conn.query("DELETE FROM session_notes WHERE appointment_id = ? AND therapist_id = ?", [req.params.appointmentId, req.session.userId], function(err, result)
+	{
+		if(err)
+		{
+			console.log("There was an error deleting session notes", err);
+			return res.status(500).json({ error: "Could not delete the notes. Please try again." });
+		}
+		if(result.affectedRows === 0)
+			return res.status(404).json({ error: "There are no notes to delete." });
+		res.json({ deleted: true });
+	});
+});
+
+//makes (or remakes) the AI summary from the saved notes
+app.post("/api/therapist/notes/:appointmentId/summary", requireRole("therapist"), function(req, res)
+{
+	if(!openaiKey)
+		return res.status(503).json({ error: "AI summaries are not set up yet. Add OPENAI_API_KEY to the .env file and restart the server." });
+	findNotes(req, function(problem, row)
+	{
+		if(problem)
+			return res.status(problem.status).json({ error: problem.error });
+		if(!row.notes)
+			return res.status(400).json({ error: "Save some notes first, then make a summary." });
+		summarizeNotes(row.notes)
+			.then(function(summary)
+			{
+				let sql = "UPDATE session_notes SET ai_summary = ?, summary_at = NOW() WHERE appointment_id = ? AND therapist_id = ?";
+				conn.query(sql, [summary, req.params.appointmentId, req.session.userId], function(err)
+				{
+					if(err)
+					{
+						console.log("There was an error saving a summary", err);
+						return res.status(500).json({ error: "Could not save the summary. Please try again." });
+					}
+					res.json({ ai_summary: summary });
+				});
+			})
+			.catch(function(err)
+			{
+				res.status(502).json({ error: err.name === "TimeoutError" ? "The AI service took too long. Please try again." : err.message });
+			});
+	});
+});
+
+/* ----------------------------------------------------------
+   Support requests
+   Students ask for help, an admin assigns a therapist, and
+   the therapist resolves it with a short note.
+   ---------------------------------------------------------- */
+const urgencies = ["low", "medium", "high", "urgent"];
+//urgent first, then high ... so the most pressing requests are always on top
+const supportOrder = "FIELD(s.status, 'open', 'assigned', 'resolved'), FIELD(s.urgency, 'urgent', 'high', 'medium', 'low'), s.created_at";
+
+function readSupportRequest(body)
+{
+	let subject = String(body.subject || "").trim();
+	let message = String(body.message || "").trim();
+	let contact = String(body.preferred_contact || "").trim();
+	if(!subject || subject.length > 150)
+		return { error: "Please add a short subject (at most 150 characters)." };
+	if(!message || message.length > 5000)
+		return { error: "Please tell us what is going on (at most 5000 characters)." };
+	if(!urgencies.includes(body.urgency))
+		return { error: "Please pick how urgent this is." };
+	if(contact.length > 150)
+		return { error: "Preferred contact can be at most 150 characters." };
+	return { values: [subject, message, body.urgency, contact || null] };
+}
+
+//READ: the student's own requests
+app.get("/api/support", requireRole("student"), function(req, res)
+{
+	let sql = `SELECT s.request_id, s.urgency, s.subject, s.message, s.preferred_contact, s.status, s.resolution_note,
+			s.created_at, s.resolved_at, CONCAT(t.first_name, ' ', t.last_name) AS therapist_name
+		FROM support_requests s LEFT JOIN users t ON t.user_id = s.therapist_id
+		WHERE s.student_id = ? ORDER BY ` + supportOrder;
+	conn.query(sql, [req.session.userId], function(err, rows)
+	{
+		if(err)
+		{
+			console.log("There was an error loading support requests", err);
+			return res.status(500).json({ error: "Could not load your requests. Please try again." });
+		}
+		res.json(rows);
+	});
+});
+
+//CREATE
+app.post("/api/support", requireRole("student"), function(req, res)
+{
+	let checked = readSupportRequest(req.body);
+	if(checked.error)
+		return res.status(400).json({ error: checked.error });
+	let sql = "INSERT INTO support_requests (subject, message, urgency, preferred_contact, student_id) VALUES (?, ?, ?, ?, ?)";
+	conn.query(sql, checked.values.concat(req.session.userId), function(err, result)
+	{
+		if(err)
+		{
+			console.log("There was an error adding a support request", err);
+			return res.status(500).json({ error: "Could not send your request. Please try again." });
+		}
+		res.status(201).json({ request_id: result.insertId });
+	});
+});
+
+//UPDATE: only while nobody has picked it up yet
+app.put("/api/support/:id", requireRole("student"), function(req, res)
+{
+	let checked = readSupportRequest(req.body);
+	if(checked.error)
+		return res.status(400).json({ error: checked.error });
+	let sql = `UPDATE support_requests SET subject = ?, message = ?, urgency = ?, preferred_contact = ?
+		WHERE request_id = ? AND student_id = ? AND status = 'open'`;
+	conn.query(sql, checked.values.concat(req.params.id, req.session.userId), function(err, result)
+	{
+		if(err)
+		{
+			console.log("There was an error updating a support request", err);
+			return res.status(500).json({ error: "Could not update your request. Please try again." });
+		}
+		if(result.affectedRows === 0)
+			return res.status(409).json({ error: "That request was not found, or a therapist is already working on it." });
+		res.json({ updated: true });
+	});
+});
+
+//DELETE: while open (changed your mind) or once resolved (tidying up), not while a therapist is on it
+app.delete("/api/support/:id", requireRole("student"), function(req, res)
+{
+	let sql = "DELETE FROM support_requests WHERE request_id = ? AND student_id = ? AND status IN ('open', 'resolved')";
+	conn.query(sql, [req.params.id, req.session.userId], function(err, result)
+	{
+		if(err)
+		{
+			console.log("There was an error deleting a support request", err);
+			return res.status(500).json({ error: "Could not delete your request. Please try again." });
+		}
+		if(result.affectedRows === 0)
+			return res.status(409).json({ error: "That request was not found, or a therapist is working on it right now." });
+		res.json({ deleted: true });
+	});
+});
+
+//admins see every request
+app.get("/api/admin/support", requireRole("admin"), function(req, res)
+{
+	let sql = `SELECT s.request_id, s.urgency, s.subject, s.message, s.preferred_contact, s.status, s.resolution_note,
+			s.created_at, s.resolved_at, s.therapist_id,
+			CONCAT(IFNULL(st.first_name, st.username), ' ', IFNULL(st.last_name, '')) AS student_name, st.email AS student_email,
+			CONCAT(t.first_name, ' ', t.last_name) AS therapist_name
+		FROM support_requests s JOIN users st ON st.user_id = s.student_id LEFT JOIN users t ON t.user_id = s.therapist_id
+		ORDER BY ` + supportOrder;
+	conn.query(sql, function(err, rows)
+	{
+		if(err)
+		{
+			console.log("There was an error loading all support requests", err);
+			return res.status(500).json({ error: "Could not load support requests." });
+		}
+		res.json(rows);
+	});
+});
+
+//admins assign (or reassign) a request to an approved therapist
+app.put("/api/admin/support/:id/assign", requireRole("admin"), function(req, res)
+{
+	let sql = `UPDATE support_requests s
+		JOIN users t ON t.user_id = ? AND t.role = 'therapist' AND t.status = 'active'
+		SET s.therapist_id = t.user_id, s.status = 'assigned'
+		WHERE s.request_id = ? AND s.status <> 'resolved'`;
+	conn.query(sql, [req.body.therapist_id, req.params.id], function(err, result)
+	{
+		if(err)
+		{
+			console.log("There was an error assigning a support request", err);
+			return res.status(500).json({ error: "Could not assign the request. Please try again." });
+		}
+		if(result.affectedRows === 0)
+			return res.status(400).json({ error: "Pick an approved therapist, and make sure the request is not already resolved." });
+		res.json({ assigned: true });
+	});
+});
+
+//therapists see the requests assigned to them
+app.get("/api/therapist/support", requireRole("therapist"), function(req, res)
+{
+	let sql = `SELECT s.request_id, s.urgency, s.subject, s.message, s.preferred_contact, s.status, s.resolution_note,
+			s.created_at, s.resolved_at,
+			CONCAT(IFNULL(st.first_name, st.username), ' ', IFNULL(st.last_name, '')) AS student_name, st.email AS student_email
+		FROM support_requests s JOIN users st ON st.user_id = s.student_id
+		WHERE s.therapist_id = ? ORDER BY ` + supportOrder;
+	conn.query(sql, [req.session.userId], function(err, rows)
+	{
+		if(err)
+		{
+			console.log("There was an error loading assigned support requests", err);
+			return res.status(500).json({ error: "Could not load support requests." });
+		}
+		res.json(rows);
+	});
+});
+
+//the therapist marks a request as resolved and says what they did
+app.put("/api/therapist/support/:id/resolve", requireRole("therapist"), function(req, res)
+{
+	let note = String(req.body.resolution_note || "").trim();
+	if(!note || note.length > 2000)
+		return res.status(400).json({ error: "Please say briefly how it was resolved (at most 2000 characters)." });
+	let sql = `UPDATE support_requests SET status = 'resolved', resolution_note = ?, resolved_at = NOW()
+		WHERE request_id = ? AND therapist_id = ? AND status = 'assigned'`;
+	conn.query(sql, [note, req.params.id, req.session.userId], function(err, result)
+	{
+		if(err)
+		{
+			console.log("There was an error resolving a support request", err);
+			return res.status(500).json({ error: "Could not update the request. Please try again." });
+		}
+		if(result.affectedRows === 0)
+			return res.status(404).json({ error: "That request was not found, or it is not assigned to you." });
+		res.json({ resolved: true });
 	});
 });
 

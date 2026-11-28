@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<!-- community forum: anyone can read, logged in users post, comment, like and repost -->
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Community forum | PantherWell</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+
+<body>
+
+  <header class="site-header">
+    <a class="brand" href="/">PantherWell</a>
+
+    <!-- script.js replaces these with the right links once it knows who is logged in -->
+    <nav class="nav" aria-label="Main">
+      <a href="/events.html">Events</a>
+      <a href="/forum.html" aria-current="page">Forum</a>
+      <a href="/login.html">Log in</a>
+      <a href="/register.html">Register</a>
+    </nav>
+
+    <button id="theme_toggler" class="toggle-btn" type="button" aria-pressed="false">
+      Switch to dark theme
+    </button>
+  </header>
+
+  <main class="forum-main">
+    <section class="page-intro">
+      <h1>Community forum</h1>
+      <p class="muted">
+        Share what is working, ask for ideas, and support other Panthers. Be kind, and keep
+        other people's stories private. This is peer support, not a crisis service: if you
+        are in danger, call or text 988.
+      </p>
+    </section>
+
+    <!-- visitors see this instead of the post form -->
+    <p id="guest_notice" class="notice" hidden>
+      You can read everything here. <a href="/login.html">Log in</a> or <a href="/register.html">create an account</a>
+      to post, comment, like or repost.
+    </p>
+
+    <!-- new post form, shown when logged in -->
+    <form id="post_form" class="panel composer" novalidate hidden>
+      <h2>Start a conversation</h2>
+      <div class="field-row composer-row">
+        <label class="field">
+          <span>Title</span>
+          <input type="text" name="title" maxlength="150" required placeholder="What would you like to talk about?">
+        </label>
+        <label class="field">
+          <span>Topic</span>
+          <select name="category">
+            <option>General</option>
+            <option>Stress</option>
+            <option>Sleep</option>
+            <option>Relationships</option>
+            <option>Academics</option>
+            <option>Wins</option>
+          </select>
+        </label>
+      </div>
+      <label class="field">
+        <span>Post</span>
+        <textarea name="body" rows="4" maxlength="5000" required></textarea>
+      </label>
+      <label class="check">
+        <input type="checkbox" name="is_anonymous">
+        <span>Post anonymously (other students will not see your name)</span>
+      </label>
+      <p id="post_error" class="error" role="alert"></p>
+      <button id="post_submit" class="primary-btn" type="submit">Post</button>
+    </form>
+
+    <form id="forum_filters" class="filter-row forum-filters" aria-label="Filter posts">
+      <label class="field">
+        <span>Search</span>
+        <input type="search" name="search" placeholder="Words in a post">
+      </label>
+      <label class="field">
+        <span>Topic</span>
+        <select name="category">
+          <option value="all">All topics</option>
+          <option>General</option>
+          <option>Stress</option>
+          <option>Sleep</option>
+          <option>Relationships</option>
+          <option>Academics</option>
+          <option>Wins</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Sort by</span>
+        <select name="sort">
+          <option value="new">Newest</option>
+          <option value="liked">Most liked</option>
+          <option value="discussed">Most comments</option>
+        </select>
+      </label>
+    </form>
+
+    <p id="post_count" class="muted" aria-live="polite"></p>
+    <div id="posts" class="post-list"></div>
+  </main>
+
+  <!-- used both for "Repost" and for "Edit post" -->
+  <dialog id="post_dialog" aria-labelledby="post_dialog_title">
+    <form id="dialog_form" novalidate>
+      <h2 id="post_dialog_title"></h2>
+      <div id="dialog_post_fields">
+        <label class="field">
+          <span>Title</span>
+          <input type="text" name="title" maxlength="150">
+        </label>
+        <label class="field">
+          <span>Topic</span>
+          <select name="category">
+            <option>General</option>
+            <option>Stress</option>
+            <option>Sleep</option>
+            <option>Relationships</option>
+            <option>Academics</option>
+            <option>Wins</option>
+          </select>
+        </label>
+      </div>
+      <label class="field">
+        <span id="dialog_body_label">Post</span>
+        <textarea name="body" rows="4" maxlength="5000"></textarea>
+      </label>
+      <div id="dialog_quote"></div>
+      <label class="check">
+        <input type="checkbox" name="is_anonymous">
+        <span>Anonymous</span>
+      </label>
+      <p id="dialog_error" class="error" role="alert"></p>
+      <div class="dialog-actions">
+        <button id="dialog_close" class="toggle-btn" type="button">Cancel</button>
+        <button id="dialog_save" class="primary-btn" type="submit">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <footer class="site-footer">
+    <p>If you are in crisis, call or text 988 (Suicide and Crisis Lifeline). In an emergency, call 911.</p>
+  </footer>
+
+  <script src="script.js"></script>
+  <script src="forum.js"></script>
+</body>
+</html>

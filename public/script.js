@@ -63,14 +63,32 @@ window.addEventListener('storage', function () {
 retrieve_theme();
 
 /* ----------------------------------------------------------
-   Logged in state
-   Asks the server who is logged in, then adds a greeting and
-   a Log out link to the nav. The server already keeps logged
-   out visitors off the pages where this shows up.
+   Navigation and logged in state
+   Asks the server who is logged in, then draws the right links
+   for that role (or for a visitor who is not logged in), plus a
+   greeting, Profile and Log out. The server decides who can
+   open each page; this only decides which links to show.
    ---------------------------------------------------------- */
 
-// adds the greeting, Profile link and Log out link for whoever is logged in
-// user is what /me sent back: { username, name, role }
+// the main links for each kind of visitor (servermysqlsimple.js has the same lists for /profile)
+var NAV_LINKS = {
+  student: [['/index.html', 'Home'], ['/appointments.html', 'Therapists'], ['/wellness.html', 'Wellness'],
+            ['/journal.html', 'Journal'], ['/events.html', 'Events'], ['/forum.html', 'Forum'], ['/support.html', 'Support']],
+  therapist: [['/therapist.html', 'Dashboard'], ['/events.html', 'Events'], ['/forum.html', 'Forum']],
+  admin: [['/admin.html', 'Admin'], ['/events.html', 'Events'], ['/forum.html', 'Forum']],
+  guest: [['/events.html', 'Events'], ['/forum.html', 'Forum'], ['/login.html', 'Log in'], ['/register.html', 'Register']]
+};
+
+// makes one nav link, underlined when it is the page we are on
+function nav_link(href, text) {
+  var a = document.createElement('a');
+  a.href = href;
+  a.textContent = text;
+  if (window.location.pathname === href) a.setAttribute('aria-current', 'page');
+  return a;
+}
+
+// user is what /me sent back: { username, name, role }, or { username: null } for a visitor
 function update_nav(user) {
   // any element with data-user-name shows the user's first name (used in page headings)
   document.querySelectorAll('[data-user-name]').forEach(function (el) {
@@ -78,34 +96,21 @@ function update_nav(user) {
   });
 
   var nav = document.querySelector('.nav');
-  if (!nav || !user.username) {
-    return; // no nav on this page, or nobody is logged in, so leave it alone
-  }
+  if (!nav) return;
 
-  // textContent, not innerHTML, so a strange username cannot inject html
+  var links = NAV_LINKS[user.username ? user.role : 'guest'] || [];
+  nav.innerHTML = '';
+  links.forEach(function (link) { nav.appendChild(nav_link(link[0], link[1])); });
+
+  if (!user.username) return; // visitors just get the public links
+
+  // textContent, not innerHTML, so a strange name cannot inject html
   var greeting = document.createElement('span');
   greeting.className = 'greeting';
   greeting.textContent = 'Hi, ' + user.name;
-
-  //the profile endpoint reads the same username from the server-side session
-  var profile = nav.querySelector('a[href="/profile"]');
-  if (!profile) {
-    profile = document.createElement('a');
-    profile.href = '/profile';
-    profile.textContent = 'Profile';
-  }
-
-  var logout = nav.querySelector('a[href="/logout"]');
-  if (!logout) {
-    logout = document.createElement('a');
-    logout.href = '/logout';
-    logout.textContent = 'Log out';
-  }
-
   nav.appendChild(greeting);
-  //appendChild also moves existing links, keeping the account links together
-  nav.appendChild(profile);
-  nav.appendChild(logout);
+  nav.appendChild(nav_link('/profile', 'Profile'));
+  nav.appendChild(nav_link('/logout', 'Log out'));
 }
 
 // fetch fails if the page was opened as a file instead of through the server, that is fine

@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<!-- GSU wellness events: anyone can look, logged in users RSVP, admins add/edit/delete -->
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Wellness events | PantherWell</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+
+<body>
+
+  <header class="site-header">
+    <a class="brand" href="/">PantherWell</a>
+
+    <!-- script.js replaces these with the right links once it knows who is logged in -->
+    <nav class="nav" aria-label="Main">
+      <a href="/events.html" aria-current="page">Events</a>
+      <a href="/forum.html">Forum</a>
+      <a href="/login.html">Log in</a>
+      <a href="/register.html">Register</a>
+    </nav>
+
+    <button id="theme_toggler" class="toggle-btn" type="button" aria-pressed="false">
+      Switch to dark theme
+    </button>
+  </header>
+
+  <main>
+    <section class="page-intro">
+      <h1>GSU wellness events</h1>
+      <p class="muted">
+        Meditation, workshops, support groups and more around campus.
+        <span id="guest_hint" hidden><a href="/login.html">Log in</a> to RSVP.</span>
+      </p>
+    </section>
+
+    <!-- only admins see this (events.js shows it), and the server only lets admins save -->
+    <section id="admin_tools" class="admin-section" hidden>
+      <button id="new_event" class="primary-btn" type="button">Add an event</button>
+
+      <form id="event_form" class="panel event-form" novalidate hidden>
+        <h2 id="event_form_title">New event</h2>
+
+        <label class="field">
+          <span>Title</span>
+          <input type="text" name="title" maxlength="150" required>
+        </label>
+
+        <div class="field-row">
+          <label class="field">
+            <span>Category</span>
+            <select name="category">
+              <option>Mindfulness</option>
+              <option>Fitness</option>
+              <option>Workshop</option>
+              <option>Support group</option>
+              <option>Social</option>
+              <option>Other</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Location</span>
+            <input type="text" name="location" maxlength="150" required placeholder="Student Center East, Room 216">
+          </label>
+        </div>
+
+        <div class="field-row">
+          <label class="field">
+            <span>Starts</span>
+            <input type="datetime-local" name="starts_at" required>
+          </label>
+          <label class="field">
+            <span>Ends (optional)</span>
+            <input type="datetime-local" name="ends_at">
+          </label>
+        </div>
+
+        <label class="field">
+          <span>PIN link (optional)</span>
+          <input type="url" name="pin_url" maxlength="300" placeholder="https://gsu.campuslabs.com/engage/event/...">
+        </label>
+
+        <label class="field">
+          <span>Description (optional)</span>
+          <textarea name="description" rows="3" maxlength="5000"></textarea>
+        </label>
+
+        <p id="event_error" class="error" role="alert"></p>
+        <div class="form-actions">
+          <button id="event_save" class="primary-btn" type="submit">Save event</button>
+          <button id="event_cancel" class="toggle-btn" type="button">Cancel</button>
+        </div>
+      </form>
+    </section>
+
+    <form id="event_filters" class="filter-row events-filters" aria-label="Filter events">
+      <label class="field">
+        <span>Search</span>
+        <input type="search" name="search" placeholder="Yoga, workshop, library...">
+      </label>
+      <label class="field">
+        <span>Category</span>
+        <select name="category">
+          <option value="all">All categories</option>
+          <option>Mindfulness</option>
+          <option>Fitness</option>
+          <option>Workshop</option>
+          <option>Support group</option>
+          <option>Social</option>
+          <option>Other</option>
+        </select>
+      </label>
+      <label class="check">
+        <input type="checkbox" name="past">
+        <span>Show past events</span>
+      </label>
+    </form>
+
+    <p id="event_count" class="muted" aria-live="polite"></p>
+    <div id="events" class="event-list"></div>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <footer class="site-footer">
+    <p>If you are in crisis, call or text 988 (Suicide and Crisis Lifeline). In an emergency, call 911.</p>
+  </footer>
+
+  <script src="script.js"></script>
+  <script src="events.js"></script>
+</body>
+</html>
