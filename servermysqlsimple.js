@@ -42,6 +42,7 @@ const pageRoles = {
 	"/index.html": ["student"],
 	"/appointments.html": ["student"],
 	"/wellness.html": ["student"],
+	"/journal.html": ["student"],
 	"/therapist.html": ["therapist"],
 	"/admin.html": ["admin"]
 };
@@ -323,7 +324,7 @@ app.get("/me", function(req, res)
 
 //the main links for each role, used on pages the server builds (like the profile page)
 const navByRole = {
-	student: [["/index.html", "Home"], ["/appointments.html", "Find a therapist"], ["/wellness.html", "Wellness tracker"]],
+	student: [["/index.html", "Home"], ["/appointments.html", "Find a therapist"], ["/wellness.html", "Wellness tracker"], ["/journal.html", "Journal"]],
 	therapist: [["/therapist.html", "Dashboard"]],
 	admin: [["/admin.html", "Admin dashboard"]]
 };
@@ -621,7 +622,7 @@ app.put("/api/admin/users/:id", requireRole("admin"), function(req, res)
 	});
 });
 
-//DELETE: remove an account (their wellness logs go too, because of ON DELETE CASCADE)
+//DELETE: remove an account (their logs, journal and appointments go too, because of ON DELETE CASCADE)
 app.delete("/api/admin/users/:id", requireRole("admin"), function(req, res)
 {
 	let id = Number(req.params.id);
@@ -637,6 +638,596 @@ app.delete("/api/admin/users/:id", requireRole("admin"), function(req, res)
 		}
 		if(result.affectedRows === 0)
 			return res.status(404).json({ error: "That user was not found." });
+		res.json({ deleted: true });
+	});
+});
+
+/* ----------------------------------------------------------
+   Therapists and appointments
+   Students: browse therapists, book, reschedule, cancel and
+   remove appointments. Therapists: edit their profile, set
+   weekly hours, and accept or reject requests.
+   ---------------------------------------------------------- */
+
+//the topics a therapist can pick, must match the SET in therapist_profiles
+const specialtyOptions = ["Academic stress", "Anxiety", "Cultural adjustment", "Depression",
+	"Grief and loss", "Relationships", "Sleep", "Trauma"];
+const formatOptions = ["video", "in-person"];
+//students can book from tomorrow up to this many days ahead
+const bookingDays = 14;
+
+//adds days to a "2026-11-27" date string and gives back a new date string
+function addDays(dateString, days)
+{
+	let d = new Date(dateString + "T00:00:00Z");
+	d.setUTCDate(d.getUTCDate() + days);
+	return d.toISOString().slice(0, 10);
+}
+
+//true for a real calendar date written as "2026-11-27"
+function isDateString(value)
+{
+	let d = new Date(String(value) + "T00:00:00Z");
+	return /^\d{4}-\d{2}-\d{2}$/.test(value) && !isNaN(d) && d.toISOString().slice(0, 10) === value;
+}
+
+//0 = Sunday ... 6 = Saturday for a date string, the same in every time zone
+function dayOfWeek(dateString)
+{
+	return new Date(dateString + "T00:00:00Z").getUTCDay();
+}
+
+//true for a time like "09:00" or "14:30"
+function isTimeString(value)
+{
+	return /^([01]\d|2[0-3]):[0-5]\d$/.test(String(value));
+}
+
+//SET columns come back as "Anxiety,Sleep", this turns them into ["Anxiety", "Sleep"]
+function splitSet(value)
+{
+	if(Array.isArray(value)) return value;
+	return value ? String(value).split(",") : [];
+}
+
+//checks that a student may book this therapist at this date and time
+//done(null) when it is fine, or done({ status, error }) when it is not
+function checkBooking(therapistId, date, time, format, mustBeAccepting, done)
+{
+	if(!isDateString(date))
+		return done({ status: 400, error: "Please pick a valid date." });
+	let first = addDays(todayString(), 1);
+	let last = addDays(todayString(), bookingDays);
+	if(date < first || date > last)
+		return done({ status: 400, error: "You can book from tomorrow up to " + bookingDays + " days ahead." });
+	if(!isTimeString(time))
+		return done({ status: 400, error: "Please pick a time." });
+	if(!formatOptions.includes(format))
+		return done({ status: 400, error: "Please choose video or in person." });
+
+	let sql = `SELECT p.formats, p.accepting_new FROM users u JOIN therapist_profiles p ON p.therapist_id = u.user_id
+		WHERE u.user_id = ? AND u.role = 'therapist' AND u.status = 'active'`;
+	conn.query(sql, [therapistId], function(err, rows)
+	{
+		if(err)
+		{
+			console.log("There was an error checking a therapist", err);
+			return done({ status: 500, error: "Something went wrong. Please try again." });
+		}
+		if(rows.length === 0)
+			return done({ status: 404, error: "That therapist was not found." });
+		if(mustBeAccepting && !rows[0].accepting_new)
+			return done({ status: 400, error: "That therapist is not taking new students right now." });
+		if(!splitSet(rows[0].formats).includes(format))
+			return done({ status: 400, error: "That therapist does not offer that kind of session." });
+
+		//the therapist has to actually work at that time on that weekday
+		let slotSql = "SELECT 1 FROM therapist_availability WHERE therapist_id = ? AND day_of_week = ? AND start_time = ?";
+		conn.query(slotSql, [therapistId, dayOfWeek(date), time + ":00"], function(err, slots)
+		{
+			if(err)
+			{
+				console.log("There was an error checking availability", err);
+				return done({ status: 500, error: "Something went wrong. Please try again." });
+			}
+			if(slots.length === 0)
+				return done({ status: 400, error: "That therapist is not available at that time." });
+			done(null);
+		});
+	});
+}
+
+//every approved therapist with a profile, their weekly hours and their rating
+//anyone logged in can see this list (students use it to choose who to book)
+app.get("/api/therapists", requireLogin, function(req, res)
+{
+	let sql = `SELECT u.user_id, u.first_name, u.last_name, p.credentials, p.title, p.years_experience, p.bio,
+			p.specialties, p.languages, p.formats, p.accepting_new,
+			IFNULL(r.rating, 0) AS rating, IFNULL(r.reviews, 0) AS reviews
+		FROM users u
+		JOIN therapist_profiles p ON p.therapist_id = u.user_id
+		LEFT JOIN (SELECT therapist_id, ROUND(AVG(stars), 1) AS rating, COUNT(*) AS reviews
+		           FROM therapist_ratings GROUP BY therapist_id) r ON r.therapist_id = u.user_id
+		WHERE u.role = 'therapist' AND u.status = 'active'`;
+	conn.query(sql, function(err, therapists)
+	{
+		if(err)
+		{
+			console.log("There was an error listing therapists", err);
+			return res.status(500).json({ error: "Could not load therapists. Please try again." });
+		}
+		let hoursSql = `SELECT therapist_id, day_of_week, TIME_FORMAT(start_time, '%H:%i') AS start_time
+			FROM therapist_availability ORDER BY day_of_week, start_time`;
+		conn.query(hoursSql, function(err, hours)
+		{
+			if(err)
+			{
+				console.log("There was an error listing availability", err);
+				return res.status(500).json({ error: "Could not load therapists. Please try again." });
+			}
+			res.json(therapists.map(function(t)
+			{
+				//availability ends up like { 1: ["10:00", "14:00"], 3: ["11:00"] }
+				let availability = {};
+				hours.filter(function(h) { return h.therapist_id === t.user_id; }).forEach(function(h)
+				{
+					(availability[h.day_of_week] = availability[h.day_of_week] || []).push(h.start_time);
+				});
+				return {
+					id: t.user_id,
+					name: t.first_name + " " + t.last_name,
+					credentials: t.credentials,
+					title: t.title,
+					years: t.years_experience,
+					bio: t.bio,
+					specialties: splitSet(t.specialties),
+					languages: t.languages.split(",").map(function(l) { return l.trim(); }).filter(Boolean),
+					formats: splitSet(t.formats),
+					accepting: Boolean(t.accepting_new),
+					rating: Number(t.rating),
+					reviews: t.reviews,
+					availability: availability
+				};
+			}));
+		});
+	});
+});
+
+//the bookable slots for one therapist over the next two weeks, with taken ones marked
+app.get("/api/therapists/:id/slots", requireRole("student"), function(req, res)
+{
+	let first = addDays(todayString(), 1);
+	let last = addDays(todayString(), bookingDays);
+	let hoursSql = "SELECT day_of_week, TIME_FORMAT(start_time, '%H:%i') AS start_time FROM therapist_availability WHERE therapist_id = ? ORDER BY start_time";
+	conn.query(hoursSql, [req.params.id], function(err, hours)
+	{
+		if(err)
+		{
+			console.log("There was an error loading slots", err);
+			return res.status(500).json({ error: "Could not load times. Please try again." });
+		}
+		//holds_slot = 1 means a requested or confirmed booking is using that time
+		let takenSql = `SELECT DATE_FORMAT(appt_date, '%Y-%m-%d') AS appt_date, TIME_FORMAT(start_time, '%H:%i') AS start_time
+			FROM appointments WHERE therapist_id = ? AND holds_slot = 1 AND appt_date BETWEEN ? AND ?`;
+		conn.query(takenSql, [req.params.id, first, last], function(err, taken)
+		{
+			if(err)
+			{
+				console.log("There was an error loading booked slots", err);
+				return res.status(500).json({ error: "Could not load times. Please try again." });
+			}
+			let takenKeys = taken.map(function(t) { return t.appt_date + " " + t.start_time; });
+			let slots = [];
+			for(let i = 1; i <= bookingDays; i++)
+			{
+				let date = addDays(todayString(), i);
+				hours.filter(function(h) { return h.day_of_week === dayOfWeek(date); }).forEach(function(h)
+				{
+					slots.push({ date: date, time: h.start_time, taken: takenKeys.includes(date + " " + h.start_time) });
+				});
+			}
+			res.json(slots);
+		});
+	});
+});
+
+//READ: the logged in student's appointments, soonest first
+app.get("/api/appointments", requireRole("student"), function(req, res)
+{
+	let sql = `SELECT a.appointment_id, a.therapist_id, DATE_FORMAT(a.appt_date, '%Y-%m-%d') AS appt_date,
+			TIME_FORMAT(a.start_time, '%H:%i') AS start_time, a.format, a.status, a.student_note,
+			CONCAT(u.first_name, ' ', u.last_name) AS therapist_name, p.credentials,
+			a.appt_date < CURDATE() AS is_past
+		FROM appointments a
+		JOIN users u ON u.user_id = a.therapist_id
+		LEFT JOIN therapist_profiles p ON p.therapist_id = a.therapist_id
+		WHERE a.student_id = ? ORDER BY a.appt_date, a.start_time`;
+	conn.query(sql, [req.session.userId], function(err, rows)
+	{
+		if(err)
+		{
+			console.log("There was an error loading appointments", err);
+			return res.status(500).json({ error: "Could not load your appointments. Please try again." });
+		}
+		rows.forEach(function(r) { r.is_past = Boolean(r.is_past); });
+		res.json(rows);
+	});
+});
+
+//CREATE: the student requests a session, the therapist then accepts or rejects it
+app.post("/api/appointments", requireRole("student"), function(req, res)
+{
+	let therapistId = Number(req.body.therapist_id);
+	let note = String(req.body.student_note || "").trim();
+	if(note.length > 500)
+		return res.status(400).json({ error: "Your note can be at most 500 characters." });
+
+	checkBooking(therapistId, req.body.appt_date, req.body.start_time, req.body.format, true, function(problem)
+	{
+		if(problem)
+			return res.status(problem.status).json({ error: problem.error });
+		let sql = `INSERT INTO appointments (student_id, therapist_id, appt_date, start_time, format, student_note)
+			VALUES (?, ?, ?, ?, ?, ?)`;
+		conn.query(sql, [req.session.userId, therapistId, req.body.appt_date, req.body.start_time + ":00",
+			req.body.format, note || null], function(err, result)
+		{
+			if(err)
+			{
+				//the no_double_booking key stops two people getting the same slot
+				if(err.code === "ER_DUP_ENTRY")
+					return res.status(409).json({ error: "Someone just booked that time. Please pick another." });
+				console.log("There was an error booking", err);
+				return res.status(500).json({ error: "Could not book that session. Please try again." });
+			}
+			res.status(201).json({ appointment_id: result.insertId });
+		});
+	});
+});
+
+//UPDATE: the student changes the time, the session type or the note
+//moving to a new time sends it back to "requested" so the therapist can approve the new time
+app.put("/api/appointments/:id", requireRole("student"), function(req, res)
+{
+	let note = String(req.body.student_note || "").trim();
+	if(note.length > 500)
+		return res.status(400).json({ error: "Your note can be at most 500 characters." });
+
+	let findSql = `SELECT therapist_id, DATE_FORMAT(appt_date, '%Y-%m-%d') AS appt_date, TIME_FORMAT(start_time, '%H:%i') AS start_time, status
+		FROM appointments WHERE appointment_id = ? AND student_id = ?`;
+	conn.query(findSql, [req.params.id, req.session.userId], function(err, rows)
+	{
+		if(err)
+		{
+			console.log("There was an error loading an appointment", err);
+			return res.status(500).json({ error: "Could not update that appointment. Please try again." });
+		}
+		if(rows.length === 0)
+			return res.status(404).json({ error: "That appointment was not found." });
+		let old = rows[0];
+		if(!["requested", "confirmed"].includes(old.status) || old.appt_date <= todayString())
+			return res.status(400).json({ error: "Only upcoming requested or confirmed appointments can be changed." });
+
+		checkBooking(old.therapist_id, req.body.appt_date, req.body.start_time, req.body.format, false, function(problem)
+		{
+			if(problem)
+				return res.status(problem.status).json({ error: problem.error });
+			let moved = req.body.appt_date !== old.appt_date || req.body.start_time !== old.start_time;
+			let sql = `UPDATE appointments SET appt_date = ?, start_time = ?, format = ?, student_note = ?, status = ?
+				WHERE appointment_id = ? AND student_id = ?`;
+			conn.query(sql, [req.body.appt_date, req.body.start_time + ":00", req.body.format, note || null,
+				moved ? "requested" : old.status, req.params.id, req.session.userId], function(err)
+			{
+				if(err)
+				{
+					if(err.code === "ER_DUP_ENTRY")
+						return res.status(409).json({ error: "That time is already taken. Please pick another." });
+					console.log("There was an error updating an appointment", err);
+					return res.status(500).json({ error: "Could not update that appointment. Please try again." });
+				}
+				res.json({ updated: true, status: moved ? "requested" : old.status });
+			});
+		});
+	});
+});
+
+//UPDATE: the student cancels, which frees the slot for someone else
+app.put("/api/appointments/:id/cancel", requireRole("student"), function(req, res)
+{
+	let sql = `UPDATE appointments SET status = 'cancelled'
+		WHERE appointment_id = ? AND student_id = ? AND status IN ('requested', 'confirmed')`;
+	conn.query(sql, [req.params.id, req.session.userId], function(err, result)
+	{
+		if(err)
+		{
+			console.log("There was an error cancelling", err);
+			return res.status(500).json({ error: "Could not cancel. Please try again." });
+		}
+		if(result.affectedRows === 0)
+			return res.status(404).json({ error: "That appointment was not found or is already closed." });
+		res.json({ cancelled: true });
+	});
+});
+
+//DELETE: removes a cancelled, rejected or past appointment from the student's list
+//upcoming ones have to be cancelled first, so the therapist is never left wondering
+app.delete("/api/appointments/:id", requireRole("student"), function(req, res)
+{
+	let sql = `DELETE FROM appointments WHERE appointment_id = ? AND student_id = ?
+		AND (status IN ('cancelled', 'rejected') OR appt_date < CURDATE())`;
+	conn.query(sql, [req.params.id, req.session.userId], function(err, result)
+	{
+		if(err)
+		{
+			console.log("There was an error deleting an appointment", err);
+			return res.status(500).json({ error: "Could not remove that appointment. Please try again." });
+		}
+		if(result.affectedRows === 0)
+			return res.status(400).json({ error: "Only cancelled, rejected or past appointments can be removed. Cancel it first." });
+		res.json({ deleted: true });
+	});
+});
+
+//READ: the therapist's own profile (null if they have not filled it in yet)
+app.get("/api/therapist/profile", requireRole("therapist"), function(req, res)
+{
+	let sql = "SELECT credentials, title, years_experience, bio, specialties, languages, formats, accepting_new FROM therapist_profiles WHERE therapist_id = ?";
+	conn.query(sql, [req.session.userId], function(err, rows)
+	{
+		if(err)
+		{
+			console.log("There was an error loading a therapist profile", err);
+			return res.status(500).json({ error: "Could not load your profile. Please try again." });
+		}
+		let p = rows[0] || null;
+		if(p)
+		{
+			p.specialties = splitSet(p.specialties);
+			p.formats = splitSet(p.formats);
+			p.accepting_new = Boolean(p.accepting_new);
+		}
+		res.json({ profile: p, specialtyOptions: specialtyOptions });
+	});
+});
+
+//CREATE or UPDATE: saves the therapist's profile (INSERT the first time, UPDATE after that)
+app.put("/api/therapist/profile", requireRole("therapist"), function(req, res)
+{
+	let b = req.body;
+	let credentials = String(b.credentials || "").trim();
+	let title = String(b.title || "").trim();
+	let bio = String(b.bio || "").trim();
+	let languages = String(b.languages || "").trim();
+	let specialties = Array.isArray(b.specialties) ? b.specialties : [];
+	let formats = Array.isArray(b.formats) ? b.formats : [];
+
+	if(!credentials || credentials.length > 20)
+		return res.status(400).json({ error: "Credentials are required (at most 20 characters), like LPC or PhD." });
+	if(!title || title.length > 100)
+		return res.status(400).json({ error: "Job title is required (at most 100 characters)." });
+	if(!inRange(b.years_experience, 0, 60, true))
+		return res.status(400).json({ error: "Years of experience must be a whole number from 0 to 60." });
+	if(bio.length > 1000)
+		return res.status(400).json({ error: "Your bio can be at most 1000 characters." });
+	if(specialties.length === 0 || !specialties.every(function(s) { return specialtyOptions.includes(s); }))
+		return res.status(400).json({ error: "Pick at least one topic you help with." });
+	if(!languages || languages.length > 200)
+		return res.status(400).json({ error: "List the languages you speak (at most 200 characters)." });
+	if(formats.length === 0 || !formats.every(function(f) { return formatOptions.includes(f); }))
+		return res.status(400).json({ error: "Pick video, in person, or both." });
+
+	let sql = `INSERT INTO therapist_profiles (therapist_id, credentials, title, years_experience, bio, specialties, languages, formats, accepting_new)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON DUPLICATE KEY UPDATE credentials = VALUES(credentials), title = VALUES(title), years_experience = VALUES(years_experience),
+			bio = VALUES(bio), specialties = VALUES(specialties), languages = VALUES(languages), formats = VALUES(formats),
+			accepting_new = VALUES(accepting_new)`;
+	conn.query(sql, [req.session.userId, credentials, title, Number(b.years_experience), bio || null,
+		specialties.join(","), languages, formats.join(","), Boolean(b.accepting_new)], function(err)
+	{
+		if(err)
+		{
+			console.log("There was an error saving a therapist profile", err);
+			return res.status(500).json({ error: "Could not save your profile. Please try again." });
+		}
+		res.json({ saved: true });
+	});
+});
+
+//READ: the therapist's weekly hours
+app.get("/api/therapist/availability", requireRole("therapist"), function(req, res)
+{
+	let sql = `SELECT availability_id, day_of_week, TIME_FORMAT(start_time, '%H:%i') AS start_time
+		FROM therapist_availability WHERE therapist_id = ? ORDER BY day_of_week, start_time`;
+	conn.query(sql, [req.session.userId], function(err, rows)
+	{
+		if(err)
+		{
+			console.log("There was an error loading availability", err);
+			return res.status(500).json({ error: "Could not load your hours. Please try again." });
+		}
+		res.json(rows);
+	});
+});
+
+//CREATE: adds one weekly session time
+app.post("/api/therapist/availability", requireRole("therapist"), function(req, res)
+{
+	let day = req.body.day_of_week;
+	let time = String(req.body.start_time || "");
+	if(!inRange(day, 0, 6, true))
+		return res.status(400).json({ error: "Please pick a day." });
+	//sessions start on the hour or half hour between 7 AM and 8 PM
+	if(!isTimeString(time) || time < "07:00" || time > "20:00" || !/:(00|30)$/.test(time))
+		return res.status(400).json({ error: "Please pick a start time between 7:00 AM and 8:00 PM." });
+
+	let sql = "INSERT INTO therapist_availability (therapist_id, day_of_week, start_time) VALUES (?, ?, ?)";
+	conn.query(sql, [req.session.userId, Number(day), time + ":00"], function(err, result)
+	{
+		if(err)
+		{
+			if(err.code === "ER_DUP_ENTRY")
+				return res.status(409).json({ error: "You already offer that time." });
+			console.log("There was an error adding availability", err);
+			return res.status(500).json({ error: "Could not add that time. Please try again." });
+		}
+		res.status(201).json({ availability_id: result.insertId });
+	});
+});
+
+//DELETE: removes one weekly session time (sessions already booked stay booked)
+app.delete("/api/therapist/availability/:id", requireRole("therapist"), function(req, res)
+{
+	let sql = "DELETE FROM therapist_availability WHERE availability_id = ? AND therapist_id = ?";
+	conn.query(sql, [req.params.id, req.session.userId], function(err, result)
+	{
+		if(err)
+		{
+			console.log("There was an error removing availability", err);
+			return res.status(500).json({ error: "Could not remove that time. Please try again." });
+		}
+		if(result.affectedRows === 0)
+			return res.status(404).json({ error: "That time was not found." });
+		res.json({ deleted: true });
+	});
+});
+
+//READ: every appointment booked with the logged in therapist
+app.get("/api/therapist/appointments", requireRole("therapist"), function(req, res)
+{
+	let sql = `SELECT a.appointment_id, DATE_FORMAT(a.appt_date, '%Y-%m-%d') AS appt_date,
+			TIME_FORMAT(a.start_time, '%H:%i') AS start_time, a.format, a.status, a.student_note,
+			CONCAT(IFNULL(u.first_name, u.username), ' ', IFNULL(u.last_name, '')) AS student_name, u.email AS student_email,
+			a.appt_date < CURDATE() AS is_past
+		FROM appointments a JOIN users u ON u.user_id = a.student_id
+		WHERE a.therapist_id = ? ORDER BY a.appt_date, a.start_time`;
+	conn.query(sql, [req.session.userId], function(err, rows)
+	{
+		if(err)
+		{
+			console.log("There was an error loading therapist appointments", err);
+			return res.status(500).json({ error: "Could not load appointments. Please try again." });
+		}
+		rows.forEach(function(r) { r.is_past = Boolean(r.is_past); r.student_name = r.student_name.trim(); });
+		res.json(rows);
+	});
+});
+
+//UPDATE: the therapist accepts, rejects or cancels a booking
+//each new status can only come from certain old ones (you cannot accept a cancelled session)
+const therapistMoves = {
+	confirmed: ["requested"],
+	rejected: ["requested"],
+	cancelled: ["requested", "confirmed"]
+};
+
+app.put("/api/therapist/appointments/:id", requireRole("therapist"), function(req, res)
+{
+	let status = req.body.status;
+	if(!therapistMoves[status])
+		return res.status(400).json({ error: "Status must be confirmed, rejected or cancelled." });
+
+	let sql = `UPDATE appointments SET status = ?
+		WHERE appointment_id = ? AND therapist_id = ? AND status IN (?) AND appt_date >= CURDATE()`;
+	conn.query(sql, [status, req.params.id, req.session.userId, therapistMoves[status]], function(err, result)
+	{
+		if(err)
+		{
+			console.log("There was an error changing an appointment", err);
+			return res.status(500).json({ error: "Could not update that appointment. Please try again." });
+		}
+		if(result.affectedRows === 0)
+			return res.status(409).json({ error: "That appointment cannot be changed any more. Refresh to see its latest status." });
+		res.json({ updated: true });
+	});
+});
+
+/* ----------------------------------------------------------
+   Private journal (create, read, update, delete)
+   journal.js calls these. Only the student who wrote an entry
+   can ever read, change or delete it.
+   ---------------------------------------------------------- */
+const moods = ["great", "good", "okay", "low", "bad"];
+
+//checks the journal form, returns { error } or { values }
+function readJournalEntry(body)
+{
+	let title = String(body.title || "").trim();
+	let text = String(body.body || "").trim();
+	if(!title || title.length > 150)
+		return { error: "Please give your entry a title (at most 150 characters)." };
+	if(!text)
+		return { error: "Please write something in your entry." };
+	if(text.length > 20000)
+		return { error: "Entries can be at most 20,000 characters." };
+	if(!moods.includes(body.mood))
+		return { error: "Please pick a mood." };
+	return { values: [title, text, body.mood] };
+}
+
+//READ: the student's entries, newest first
+app.get("/api/journal", requireRole("student"), function(req, res)
+{
+	let sql = "SELECT entry_id, title, body, mood, created_at, updated_at FROM journal_entries WHERE user_id = ? ORDER BY created_at DESC, entry_id DESC";
+	conn.query(sql, [req.session.userId], function(err, rows)
+	{
+		if(err)
+		{
+			console.log("There was an error loading the journal", err);
+			return res.status(500).json({ error: "Could not load your journal. Please try again." });
+		}
+		res.json(rows);
+	});
+});
+
+//CREATE: a new entry
+app.post("/api/journal", requireRole("student"), function(req, res)
+{
+	let checked = readJournalEntry(req.body);
+	if(checked.error)
+		return res.status(400).json({ error: checked.error });
+	let sql = "INSERT INTO journal_entries (title, body, mood, user_id) VALUES (?, ?, ?, ?)";
+	conn.query(sql, checked.values.concat(req.session.userId), function(err, result)
+	{
+		if(err)
+		{
+			console.log("There was an error saving a journal entry", err);
+			return res.status(500).json({ error: "Could not save your entry. Please try again." });
+		}
+		res.status(201).json({ entry_id: result.insertId });
+	});
+});
+
+//UPDATE: change one of the student's own entries
+app.put("/api/journal/:id", requireRole("student"), function(req, res)
+{
+	let checked = readJournalEntry(req.body);
+	if(checked.error)
+		return res.status(400).json({ error: checked.error });
+	let sql = "UPDATE journal_entries SET title = ?, body = ?, mood = ? WHERE entry_id = ? AND user_id = ?";
+	conn.query(sql, checked.values.concat(req.params.id, req.session.userId), function(err, result)
+	{
+		if(err)
+		{
+			console.log("There was an error updating a journal entry", err);
+			return res.status(500).json({ error: "Could not update your entry. Please try again." });
+		}
+		if(result.affectedRows === 0)
+			return res.status(404).json({ error: "That entry was not found." });
+		res.json({ updated: true });
+	});
+});
+
+//DELETE: remove one of the student's own entries
+app.delete("/api/journal/:id", requireRole("student"), function(req, res)
+{
+	conn.query("DELETE FROM journal_entries WHERE entry_id = ? AND user_id = ?", [req.params.id, req.session.userId], function(err, result)
+	{
+		if(err)
+		{
+			console.log("There was an error deleting a journal entry", err);
+			return res.status(500).json({ error: "Could not delete your entry. Please try again." });
+		}
+		if(result.affectedRows === 0)
+			return res.status(404).json({ error: "That entry was not found." });
 		res.json({ deleted: true });
 	});
 });

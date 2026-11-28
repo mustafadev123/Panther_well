@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<!-- private journal: logged in students write, edit and delete their own entries -->
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Journal | PantherWell</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+
+<body>
+
+  <header class="site-header">
+    <a class="brand" href="index.html">PantherWell</a>
+
+    <nav class="nav" aria-label="Main">
+      <a href="index.html">Home</a>
+      <a href="appointments.html">Find a therapist</a>
+      <a href="wellness.html">Wellness tracker</a>
+      <a href="journal.html" aria-current="page">Journal</a>
+    </nav>
+
+    <!-- script.js looks for this id, so please do not rename it -->
+    <button id="theme_toggler" class="toggle-btn" type="button" aria-pressed="false">
+      Switch to dark theme
+    </button>
+  </header>
+
+  <main>
+    <section class="page-intro">
+      <h1>Journal</h1>
+      <p class="muted">
+        A private place to write things down. Nobody else can read these entries,
+        not therapists and not admins.
+      </p>
+    </section>
+
+    <div class="layout">
+
+      <!-- left side: write a new entry, or edit one -->
+      <aside class="sidebar">
+        <form id="entry_form" class="panel" novalidate>
+          <h2 id="entry_form_title">New entry</h2>
+
+          <label class="field">
+            <span>Title</span>
+            <input type="text" name="title" maxlength="150" required placeholder="What is on your mind?">
+          </label>
+
+          <fieldset class="field">
+            <legend>How are you feeling?</legend>
+            <div class="format-options mood-options">
+              <label><input type="radio" name="mood" value="great"><span>Great</span></label>
+              <label><input type="radio" name="mood" value="good"><span>Good</span></label>
+              <label><input type="radio" name="mood" value="okay" checked><span>Okay</span></label>
+              <label><input type="radio" name="mood" value="low"><span>Low</span></label>
+              <label><input type="radio" name="mood" value="bad"><span>Bad</span></label>
+            </div>
+          </fieldset>
+
+          <label class="field">
+            <span>Entry</span>
+            <textarea name="body" rows="9" maxlength="20000" required placeholder="Write as much or as little as you like."></textarea>
+          </label>
+
+          <p id="entry_error" class="error" role="alert"></p>
+
+          <div class="form-actions">
+            <button id="entry_save" class="primary-btn" type="submit">Save entry</button>
+            <!-- only shown while editing -->
+            <button id="entry_cancel" class="toggle-btn" type="button" hidden>Cancel edit</button>
+          </div>
+        </form>
+      </aside>
+
+      <!-- right side: every entry, newest first -->
+      <section aria-labelledby="entries_title">
+        <h2 id="entries_title" class="results-title">Your entries</h2>
+
+        <form id="entry_filters" class="filter-row journal-filters" aria-label="Search entries">
+          <label class="field">
+            <span>Search</span>
+            <input type="search" name="search" placeholder="Words in the title or entry">
+          </label>
+          <label class="field">
+            <span>Mood</span>
+            <select name="mood">
+              <option value="all">Any mood</option>
+              <option value="great">Great</option>
+              <option value="good">Good</option>
+              <option value="okay">Okay</option>
+              <option value="low">Low</option>
+              <option value="bad">Bad</option>
+            </select>
+          </label>
+        </form>
+
+        <p id="entry_count" class="muted" aria-live="polite"></p>
+        <div id="entries"></div>
+      </section>
+    </div>
+  </main>
+
+  <!-- small message that pops up after saving or deleting -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <footer class="site-footer">
+    <p>If you are in crisis, call or text 988 (Suicide and Crisis Lifeline). In an emergency, call 911.</p>
+  </footer>
+
+  <script src="script.js"></script>
+  <script src="journal.js"></script>
+</body>
+</html>

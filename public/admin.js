@@ -213,7 +213,7 @@ user_rows.addEventListener('click', function (event) {
   if (!del) return;
   var target = find_user(Number(del.getAttribute('data-delete')));
   if (!target || !confirm('Delete the account for ' + full_name(target) + ' (' + target.username + ')? ' +
-                          'Their wellness logs will be deleted too. This cannot be undone.')) return;
+                          'All their logs, journal entries and appointments will be deleted too. This cannot be undone.')) return;
 
   // DELETE
   api('DELETE', '/api/admin/users/' + target.user_id)

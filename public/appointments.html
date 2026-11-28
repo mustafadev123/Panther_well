@@ -18,6 +18,7 @@
       <a href="index.html">Home</a>
       <a href="appointments.html" aria-current="page">Find a therapist</a>
       <a href="wellness.html">Wellness tracker</a>
+      <a href="journal.html">Journal</a>
     </nav>
 
     <button id="theme_toggler" class="toggle-btn" type="button" aria-pressed="false">
@@ -29,8 +30,8 @@
     <section class="page-intro">
       <h1>Find a therapist</h1>
       <p class="muted">
-        These profiles are sample data for now, so every name here is made up.
-        Real therapists will show up once the database is connected.
+        Every therapist here has been checked by GSU Wellness. Booking sends a request,
+        and the therapist confirms it on their side.
       </p>
     </section>
 
@@ -70,11 +71,13 @@
             <span>Available on</span>
             <select name="day">
               <option value="all">Any weekday</option>
-              <option value="Mon">Monday</option>
-              <option value="Tue">Tuesday</option>
-              <option value="Wed">Wednesday</option>
-              <option value="Thu">Thursday</option>
-              <option value="Fri">Friday</option>
+              <!-- 1 = Monday ... 6 = Saturday, the same numbers the database uses -->
+              <option value="1">Monday</option>
+              <option value="2">Tuesday</option>
+              <option value="3">Wednesday</option>
+              <option value="4">Thursday</option>
+              <option value="5">Friday</option>
+              <option value="6">Saturday</option>
             </select>
           </label>
 
@@ -82,9 +85,9 @@
             <span>Minimum rating</span>
             <select name="rating">
               <option value="0">Any rating</option>
+              <option value="4">4 and up</option>
               <option value="4.5">4.5 and up</option>
-              <option value="4.7">4.7 and up</option>
-              <option value="4.9">4.9 and up</option>
+              <option value="5">5 only</option>
             </select>
           </label>
 
@@ -105,7 +108,7 @@
           <button id="reset_filters" class="toggle-btn" type="button">Clear all filters</button>
         </form>
 
-        <!-- bookings show up here after a student confirms one -->
+        <!-- the student's bookings, loaded from the appointments table -->
         <section class="panel" aria-labelledby="my_title">
           <h2 id="my_title">Your appointments</h2>
           <div id="my_appointments"></div>
@@ -139,11 +142,16 @@
         <div id="dialog_formats" class="format-options"></div>
       </fieldset>
 
+      <label class="field">
+        <span>Anything the therapist should know? (optional)</span>
+        <textarea name="student_note" rows="2" maxlength="500" placeholder="For example: first time trying counseling"></textarea>
+      </label>
+
       <p id="dialog_error" class="error" role="alert"></p>
 
       <div class="dialog-actions">
         <button id="dialog_cancel" class="toggle-btn" type="button">Cancel</button>
-        <button class="primary-btn" type="submit">Confirm booking</button>
+        <button id="dialog_submit" class="primary-btn" type="submit">Request session</button>
       </div>
     </form>
   </dialog>

@@ -934,3 +934,211 @@ fieldset.field legend {
 .data-table select:disabled {
   opacity: 0.6;
 }
+
+/* ---------- appointments, therapist dashboard and journal ---------- */
+/* a highlighted message, like "students cannot find you yet" */
+.notice {
+  margin: 0 0 1.5rem;
+  padding: 0.9rem 1.1rem;
+  background: var(--tag-bg);
+  border-left: 4px solid var(--accent);
+  border-radius: 6px;
+}
+
+/* status pill next to an appointment */
+.status {
+  display: inline-block;
+  margin-left: 0.35rem;
+  padding: 0 0.5rem;
+  font-size: 0.75rem;
+  font-weight: bold;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  color: var(--muted-text);
+  white-space: nowrap;
+}
+
+.status-requested {
+  color: var(--text-color);
+  border-color: var(--accent);
+  border-style: dashed;
+}
+
+.status-confirmed {
+  color: var(--accent-text);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.status-rejected,
+.status-cancelled {
+  color: var(--error);
+  border-color: var(--error);
+}
+
+.appt-note {
+  margin: 0.35rem 0 0;
+  font-size: 0.9rem;
+  font-style: italic;
+  color: var(--muted-text);
+  overflow-wrap: anywhere;
+}
+
+/* Change / Cancel buttons stack on the right of each appointment */
+.appt-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  align-self: center;
+}
+
+.appt-actions button {
+  font-size: 0.85rem;
+  padding: 0.25rem 0.6rem;
+}
+
+.dialog-actions button:disabled {
+  opacity: 0.6;
+}
+
+/* therapist weekly hours */
+.hours-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 0.75rem;
+  align-items: end;
+}
+
+.hours-form button {
+  grid-column: 1 / -1;
+}
+
+.hours-day {
+  padding: 0.6rem 0;
+  border-top: 1px solid var(--border-color);
+}
+
+.hours-day strong {
+  display: block;
+  margin-bottom: 0.35rem;
+  font-size: 0.9rem;
+}
+
+.hour-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.15rem 0.25rem 0.15rem 0.65rem;
+  font-size: 0.85rem;
+  background: var(--tag-bg);
+  border-radius: 999px;
+}
+
+.hour-chip button {
+  width: 1.5rem;
+  height: 1.5rem;
+  padding: 0;
+  font-size: 1rem;
+  line-height: 1;
+  color: var(--muted-text);
+  background: transparent;
+  border: none;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.hour-chip button:hover,
+.hour-chip button:focus-visible {
+  color: var(--error);
+  outline: 2px solid var(--error);
+}
+
+/* "Past and closed" folds away; the heading sits inside the summary */
+details.panel summary {
+  cursor: pointer;
+}
+
+details.panel summary h2 {
+  display: inline;
+  margin: 0;
+}
+
+details.panel[open] summary {
+  margin-bottom: 1rem;
+}
+
+.profile-form {
+  max-width: 720px;
+  margin-top: 0.5rem;
+}
+
+/* journal */
+.journal-filters {
+  grid-template-columns: 2fr 1fr;
+  margin-top: 1rem;
+}
+
+.mood-options {
+  gap: 0.4rem;
+}
+
+.mood {
+  padding: 0.1rem 0.6rem;
+  font-size: 0.8rem;
+  font-weight: bold;
+  border-radius: 999px;
+  background: var(--tag-bg);
+  white-space: nowrap;
+}
+
+/* a coloured dot before the mood word, the word still carries the meaning */
+.mood::before {
+  content: '';
+  display: inline-block;
+  width: 0.55rem;
+  height: 0.55rem;
+  margin-right: 0.35rem;
+  border-radius: 50%;
+  background: currentColor;
+  vertical-align: 0.05rem;
+}
+
+.mood-great::before { background: #2e8540; }
+.mood-good::before  { background: #6aa84f; }
+.mood-okay::before  { background: #b38f00; }
+.mood-low::before   { background: #c26a1d; }
+.mood-bad::before   { background: var(--error); }
+
+#entries {
+  display: grid;
+  gap: 1rem;
+  margin-top: 1rem;
+}
+
+.entry .log-head + .muted {
+  margin: 0.15rem 0 0.5rem;
+}
+
+.entry-body {
+  margin: 0;
+  white-space: pre-wrap; /* keep the line breaks the student typed */
+  overflow-wrap: anywhere;
+}
+
+/* a button that looks like a link, for "Read more" */
+.link-btn {
+  padding: 0;
+  margin-top: 0.25rem;
+  font: inherit;
+  font-size: 0.9rem;
+  color: var(--accent);
+  background: none;
+  border: none;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.link-btn:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}

@@ -1,85 +1,26 @@
 /* ==========================================================
    appointments.js
    Runs the "Find a therapist" page: filtering, sorting, the
-   booking popup, and the list of booked appointments.
-   No database yet, so the therapists are hard coded below and
-   bookings are saved in localStorage
+   booking popup, and the student's list of appointments.
+   Everything comes from the database through these routes in
+   servermysqlsimple.js:
+     GET    /api/therapists               therapist cards
+     GET    /api/therapists/:id/slots     open times for the popup
+     GET    /api/appointments             Read the student's bookings
+     POST   /api/appointments             Create a booking request
+     PUT    /api/appointments/:id         Update (new time, type or note)
+     PUT    /api/appointments/:id/cancel  cancel it
+     DELETE /api/appointments/:id         Delete a closed one from the list
    ========================================================== */
 
-// fake therapists for now, every name here is made up
-// availability maps a weekday to the times that therapist is open
-var therapists = [
-  {
-    id: 't1', name: 'Dr. Amara Okafor', credentials: 'PsyD', title: 'Licensed psychologist',
-    years: 9, rating: 4.9, reviews: 132, accepting: true,
-    specialties: ['Anxiety', 'Academic stress'],
-    languages: ['English', 'French'],
-    formats: ['video', 'in-person'],
-    availability: { Mon: ['10:00 AM', '1:00 PM'], Wed: ['11:00 AM'], Thu: ['3:00 PM'] }
-  },
-  {
-    id: 't2', name: 'Samir Haddad', credentials: 'LPC', title: 'Licensed professional counselor',
-    years: 6, rating: 4.8, reviews: 87, accepting: true,
-    specialties: ['Depression', 'Cultural adjustment'],
-    languages: ['English', 'Arabic'],
-    formats: ['video'],
-    availability: { Tue: ['2:00 PM', '4:00 PM'], Thu: ['10:00 AM'] }
-  },
-  {
-    id: 't3', name: 'Priya Raman', credentials: 'LCSW', title: 'Licensed clinical social worker',
-    years: 7, rating: 4.7, reviews: 104, accepting: true,
-    specialties: ['Relationships', 'Anxiety'],
-    languages: ['English', 'Hindi', 'Tamil'],
-    formats: ['video', 'in-person'],
-    availability: { Mon: ['9:00 AM'], Wed: ['2:00 PM'], Fri: ['1:00 PM'] }
-  },
-  {
-    id: 't4', name: 'Dr. Marcus Bell', credentials: 'PhD', title: 'Clinical psychologist',
-    years: 14, rating: 4.6, reviews: 211, accepting: false,
-    specialties: ['Trauma', 'Sleep'],
-    languages: ['English'],
-    formats: ['in-person'],
-    availability: { Tue: ['9:00 AM'], Fri: ['10:00 AM', '3:00 PM'] }
-  },
-  {
-    id: 't5', name: 'Lucia Fernandez', credentials: 'LMFT', title: 'Marriage and family therapist',
-    years: 8, rating: 4.8, reviews: 96, accepting: true,
-    specialties: ['Relationships', 'Cultural adjustment'],
-    languages: ['English', 'Spanish'],
-    formats: ['video', 'in-person'],
-    availability: { Wed: ['10:00 AM'], Thu: ['1:00 PM', '4:00 PM'] }
-  },
-  {
-    id: 't6', name: 'Jae-won Park', credentials: 'LPC', title: 'Licensed professional counselor',
-    years: 4, rating: 4.5, reviews: 41, accepting: true,
-    specialties: ['Academic stress', 'Sleep', 'Anxiety'],
-    languages: ['English', 'Korean'],
-    formats: ['video'],
-    availability: { Mon: ['3:00 PM'], Tue: ['11:00 AM'], Fri: ['9:00 AM'] }
-  },
-  {
-    id: 't7', name: 'Dr. Nadia Rahman', credentials: 'PsyD', title: 'Licensed psychologist',
-    years: 11, rating: 4.9, reviews: 158, accepting: true,
-    specialties: ['Depression', 'Trauma', 'Cultural adjustment'],
-    languages: ['English', 'Urdu', 'Bengali'],
-    formats: ['video', 'in-person'],
-    availability: { Tue: ['1:00 PM'], Wed: ['4:00 PM'], Fri: ['11:00 AM'] }
-  },
-  {
-    id: 't8', name: 'Tyrone Mitchell', credentials: 'LCSW', title: 'Licensed clinical social worker',
-    years: 10, rating: 4.7, reviews: 119, accepting: true,
-    specialties: ['Grief and loss', 'Depression'],
-    languages: ['English'],
-    formats: ['in-person'],
-    availability: { Mon: ['11:00 AM'], Thu: ['2:00 PM'] }
-  }
-];
+// filled in from the server
+var therapists = [];
+var appointments = [];
 
 // ---------- little lookup tables ----------
-var STORAGE_KEY = 'pantherwell_appointments';
-var DAY_ORDER = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
-var DAY_INDEX = { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5 };
+var DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 var FORMAT_LABELS = { 'video': 'Video call', 'in-person': 'In person' };
+var STATUS_LABELS = { requested: 'Waiting for therapist', confirmed: 'Confirmed', rejected: 'Declined', cancelled: 'Cancelled' };
 
 // ---------- grab the page elements once ----------
 var form = document.querySelector('#filters');
@@ -94,28 +35,77 @@ var dialog_title = document.querySelector('#dialog_title');
 var dialog_slots = document.querySelector('#dialog_slots');
 var dialog_formats = document.querySelector('#dialog_formats');
 var dialog_error = document.querySelector('#dialog_error');
+var dialog_submit = document.querySelector('#dialog_submit');
 var toast = document.querySelector('#toast');
 
-// remembers which therapist the popup is open for
+// which therapist the popup is open for, and which appointment if we are changing one
 var current_therapist = null;
+var editing = null;
+
+/* ---------- talking to the server ---------- */
+
+// sends a request and gives back the json, throws with the server's message if it fails
+function api(method, url, body) {
+  var options = { method: method, headers: {} };
+  if (body) {
+    options.headers['Content-Type'] = 'application/json';
+    options.body = JSON.stringify(body);
+  }
+  return fetch(url, options).then(function (response) {
+    // 401 means the session ended, so go log in again
+    if (response.status === 401) {
+      window.location.href = 'login.html';
+      throw new Error('You are not logged in.');
+    }
+    return response.json().then(function (data) {
+      if (!response.ok) throw new Error(data.error || 'Something went wrong.');
+      return data;
+    });
+  });
+}
+
+// names and notes come from other people, so escape them before putting them in html
+function esc(text) {
+  return String(text == null ? '' : text).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+
+/* ---------- date and time helpers ---------- */
+
+// "14:30" turns into "2:30 PM"
+function nice_time(time) {
+  var parts = time.split(':');
+  var hours = Number(parts[0]);
+  return (hours % 12 || 12) + ':' + parts[1] + (hours < 12 ? ' AM' : ' PM');
+}
+
+// "2026-11-30" turns into "Monday, November 30"
+// the T12:00 keeps the date from sliding a day in other time zones
+function nice_date(iso) {
+  return new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+}
 
 /* ---------- filling the dropdowns ---------- */
 
 // build the topic and language dropdowns from the data so they never go out of date
 function fill_select(select_name, field) {
+  var select = form.elements[select_name];
+  var keep = select.options[0]; // the "Any ..." option
+  select.innerHTML = '';
+  select.appendChild(keep);
+
   var seen = [];
   therapists.forEach(function (t) {
     t[field].forEach(function (value) {
       if (seen.indexOf(value) === -1) seen.push(value);
     });
   });
-  seen.sort();
-
-  seen.forEach(function (value) {
+  seen.sort().forEach(function (value) {
     var option = document.createElement('option');
     option.value = value;
     option.textContent = value;
-    form.elements[select_name].appendChild(option);
+    select.appendChild(option);
   });
 }
 
@@ -162,17 +152,21 @@ function sort_list(list, sort) {
 
 /* ---------- drawing the therapist cards ---------- */
 
-// "Dr. Amara Okafor" turns into "AO"
+// "Amara Okafor" turns into "AO"
 function initials(name) {
-  var parts = name.replace('Dr. ', '').split(' ');
+  var parts = name.split(' ');
   return parts[0].charAt(0) + parts[parts.length - 1].charAt(0);
 }
 
 // builds the html for one card
 function card_html(t) {
-  var tags = t.specialties.map(function (s) { return '<li>' + s + '</li>'; }).join('');
-  var days = DAY_ORDER.filter(function (d) { return t.availability[d]; }).join(', ');
+  var tags = t.specialties.map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('');
+  var days = Object.keys(t.availability).map(function (d) { return DAY_NAMES[d]; }).join(', ') || 'No hours set yet';
   var formats = t.formats.map(function (f) { return FORMAT_LABELS[f]; }).join(' or ');
+  var rating = t.reviews
+    ? '<span class="rating">' + t.rating.toFixed(1) + ' out of 5</span> <span class="muted">from ' + t.reviews +
+      (t.reviews === 1 ? ' review' : ' reviews') + '</span>'
+    : '<span class="muted">No reviews yet</span>';
 
   // therapists with a full caseload get a note instead of a booking button
   var action = t.accepting
@@ -181,14 +175,14 @@ function card_html(t) {
 
   return `
     <article class="therapist">
-      <div class="avatar" aria-hidden="true">${initials(t.name)}</div>
+      <div class="avatar" aria-hidden="true">${esc(initials(t.name))}</div>
       <div>
-        <h3>${t.name} <span class="creds">${t.credentials}</span></h3>
-        <p class="details">${t.title}, ${t.years} years of experience</p>
-        <p><span class="rating">${t.rating.toFixed(1)} out of 5</span>
-           <span class="muted">from ${t.reviews} reviews</span></p>
+        <h3>${esc(t.name)} <span class="creds">${esc(t.credentials)}</span></h3>
+        <p class="details">${esc(t.title)}, ${t.years} years of experience</p>
+        <p>${rating}</p>
         <ul class="tags">${tags}</ul>
-        <p class="details">Speaks ${t.languages.join(', ')}</p>
+        ${t.bio ? '<p>' + esc(t.bio) + '</p>' : ''}
+        <p class="details">Speaks ${esc(t.languages.join(', '))}</p>
         <p class="details">Offers ${formats}</p>
         <p class="details">Open on ${days}</p>
         <div class="action">${action}</div>
@@ -206,169 +200,160 @@ function render_results() {
   empty_state.hidden = list.length !== 0;
 }
 
-/* ---------- saved appointments (localStorage) ---------- */
-
-// read the saved list, and quietly drop anything already in the past
-function load_appointments() {
-  var list = [];
-  try {
-    list = JSON.parse(localStorage.getItem(STORAGE_KEY)) || [];
-  } catch (e) {
-    list = [];
-  }
-  var now = Date.now();
-  return list.filter(function (a) { return a.sortValue > now; });
+// asks the server for every therapist, then draws the cards
+function load_therapists() {
+  return api('GET', '/api/therapists')
+    .then(function (data) {
+      therapists = data;
+      fill_select('specialty', 'specialties');
+      fill_select('language', 'languages');
+      render_results();
+    })
+    .catch(function (err) {
+      result_count.textContent = err.message;
+    });
 }
 
-function save_appointments(list) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
-  } catch (e) {
-    console.error('Could not save appointments to localStorage', e);
-  }
+/* ---------- the student's appointments ---------- */
+
+// true while the appointment still holds a time in the future
+function is_open(a) {
+  return (a.status === 'requested' || a.status === 'confirmed') && !a.is_past;
 }
 
-// draws the "Your appointments" box
+// draws the "Your appointments" box, open ones first
 function render_appointments() {
-  var list = load_appointments().sort(function (a, b) { return a.sortValue - b.sortValue; });
-
-  if (list.length === 0) {
+  if (appointments.length === 0) {
     my_appointments.innerHTML = '<p class="muted">Nothing booked yet. Pick a therapist to get started.</p>';
     return;
   }
+  var list = appointments.filter(is_open).concat(appointments.filter(function (a) { return !is_open(a); }));
 
   my_appointments.innerHTML = list.map(function (a) {
+    // a requested or confirmed session whose day has gone by is just "Past"
+    var label = a.is_past && (a.status === 'requested' || a.status === 'confirmed') ? 'Past' : STATUS_LABELS[a.status];
+    var buttons = is_open(a)
+      ? '<button class="toggle-btn" type="button" data-change="' + a.appointment_id + '">Change</button>' +
+        '<button class="danger-btn" type="button" data-cancel="' + a.appointment_id + '">Cancel</button>'
+      : '<button class="toggle-btn" type="button" data-remove="' + a.appointment_id + '">Remove</button>';
     return `
       <div class="appt">
         <div>
-          <strong>${a.therapist}</strong><br>
-          <span class="muted">${a.when}<br>${a.format}</span>
+          <strong>${esc(a.therapist_name)}</strong>
+          <span class="status status-${is_open(a) ? a.status : 'closed'}">${label}</span><br>
+          <span class="muted">${nice_date(a.appt_date)} at ${nice_time(a.start_time)}<br>${FORMAT_LABELS[a.format]}</span>
+          ${a.student_note ? '<p class="appt-note">' + esc(a.student_note) + '</p>' : ''}
         </div>
-        <button class="toggle-btn" type="button" data-cancel="${a.key}">Cancel</button>
+        <div class="appt-actions">${buttons}</div>
       </div>`;
   }).join('');
 }
 
-/* ---------- date helpers for the booking popup ---------- */
-
-function pad(n) {
-  return n < 10 ? '0' + n : '' + n;
-}
-
-// "2026-10-13", handy for building a unique slot key
-function iso_date(d) {
-  return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
-}
-
-// "1:30 PM" turns into minutes after midnight so we can sort times
-function to_minutes(time) {
-  var parts = time.split(/[: ]/);
-  var hours = Number(parts[0]) % 12;
-  if (parts[2] === 'PM') hours += 12;
-  return hours * 60 + Number(parts[1]);
-}
-
-// the next few dates (starting tomorrow) that land on a given weekday
-function next_dates(day, weeks) {
-  var out = [];
-  var start = new Date();
-  start.setHours(0, 0, 0, 0);
-
-  for (var i = 1; i <= weeks * 7; i++) {
-    var d = new Date(start);
-    d.setDate(start.getDate() + i);
-    if (d.getDay() === DAY_INDEX[day]) out.push(d);
-  }
-  return out;
-}
-
-// turns a therapist's weekly hours into real bookable slots for the next two weeks
-function build_slots(t) {
-  var slots = [];
-  DAY_ORDER.forEach(function (day) {
-    if (!t.availability[day]) return;
-    next_dates(day, 2).forEach(function (date) {
-      t.availability[day].forEach(function (time) {
-        slots.push({
-          key: t.id + '|' + iso_date(date) + '|' + time,
-          date: date,
-          time: time,
-          minutes: to_minutes(time)
-        });
-      });
+// READ: ask the server for this student's appointments
+function load_appointments() {
+  return api('GET', '/api/appointments')
+    .then(function (data) {
+      appointments = data;
+      render_appointments();
+    })
+    .catch(function (err) {
+      my_appointments.innerHTML = '<p class="error">' + esc(err.message) + '</p>';
     });
-  });
-  slots.sort(function (a, b) { return a.date - b.date || a.minutes - b.minutes; });
-  return slots;
+}
+
+function find_appointment(id) {
+  return appointments.filter(function (a) { return a.appointment_id === id; })[0];
 }
 
 /* ---------- the booking popup ---------- */
 
-function open_booking(id) {
-  var t = therapists.filter(function (item) { return item.id === id; })[0];
-  if (!t) return;
-  current_therapist = t;
+// opens the popup for a new booking (appointment is null) or to change an existing one
+function open_booking(therapist, appointment) {
+  current_therapist = therapist;
+  editing = appointment || null;
 
-  // slots that are already booked get disabled so nobody double books
-  var taken = load_appointments().map(function (a) { return a.key; });
-  var date_format = { weekday: 'long', month: 'long', day: 'numeric' };
-
-  dialog_title.textContent = 'Book a session with ' + t.name;
+  dialog_title.textContent = (editing ? 'Change your session with ' : 'Book a session with ') + therapist.name;
+  dialog_submit.textContent = editing ? 'Save changes' : 'Request session';
   dialog_error.textContent = '';
+  booking_form.elements['student_note'].value = editing ? (editing.student_note || '') : '';
+  dialog_slots.innerHTML = '<p class="muted">Loading open times...</p>';
 
-  // group the slot chips under a heading for each date
-  var html = '';
-  var last_date = '';
-  build_slots(t).forEach(function (s) {
-    var label = s.date.toLocaleDateString('en-US', date_format);
-    if (label !== last_date) {
-      if (last_date !== '') html += '</div>';
-      html += '<p class="slot-date">' + label + '</p><div class="slots">';
-      last_date = label;
-    }
-    html += '<label class="slot"><input type="radio" name="slot" value="' + s.key + '"' +
-            ' data-when="' + label + ' at ' + s.time + '"' +
-            ' data-sort="' + (s.date.getTime() + s.minutes * 60000) + '"' +
-            (taken.indexOf(s.key) !== -1 ? ' disabled' : '') + '>' +
-            '<span>' + s.time + '</span></label>';
-  });
-  dialog_slots.innerHTML = html + '</div>';
-
-  // only offer the formats this therapist actually has, first one pre selected
-  dialog_formats.innerHTML = t.formats.map(function (f, i) {
+  // only offer the formats this therapist actually has
+  var chosen_format = editing ? editing.format : therapist.formats[0];
+  dialog_formats.innerHTML = therapist.formats.map(function (f) {
     return '<label><input type="radio" name="session_format" value="' + f + '"' +
-           (i === 0 ? ' checked' : '') + '><span>' + FORMAT_LABELS[f] + '</span></label>';
+           (f === chosen_format ? ' checked' : '') + '><span>' + FORMAT_LABELS[f] + '</span></label>';
   }).join('');
 
   dialog.showModal();
+
+  api('GET', '/api/therapists/' + therapist.id + '/slots')
+    .then(function (slots) {
+      if (slots.length === 0) {
+        dialog_slots.innerHTML = '<p class="muted">No open times in the next two weeks.</p>';
+        return;
+      }
+      var mine = editing ? editing.appt_date + ' ' + editing.start_time : '';
+      var html = '';
+      var last_date = '';
+      slots.forEach(function (s) {
+        var key = s.date + ' ' + s.time;
+        if (s.date !== last_date) {
+          if (last_date !== '') html += '</div>';
+          html += '<p class="slot-date">' + nice_date(s.date) + '</p><div class="slots">';
+          last_date = s.date;
+        }
+        // the slot this appointment already has counts as free when changing it
+        var taken = s.taken && key !== mine;
+        html += '<label class="slot"><input type="radio" name="slot" value="' + key + '"' +
+                (taken ? ' disabled' : '') + (key === mine ? ' checked' : '') + '>' +
+                '<span>' + nice_time(s.time) + '</span></label>';
+      });
+      dialog_slots.innerHTML = html + '</div>';
+    })
+    .catch(function (err) {
+      dialog_slots.innerHTML = '<p class="error">' + esc(err.message) + '</p>';
+    });
 }
 
-// runs when the student presses "Confirm booking"
+// CREATE or UPDATE when the student presses the button in the popup
 booking_form.addEventListener('submit', function (event) {
   event.preventDefault();
 
   var slot = booking_form.querySelector('input[name="slot"]:checked');
   var format = booking_form.querySelector('input[name="session_format"]:checked');
-
-  // make sure they actually picked a time first
   if (!slot) {
-    dialog_error.textContent = 'Please pick a time before confirming.';
+    dialog_error.textContent = 'Please pick a time first.';
     return;
   }
 
-  var list = load_appointments();
-  list.push({
-    key: slot.value,
-    therapist: current_therapist.name,
-    when: slot.getAttribute('data-when'),
-    format: FORMAT_LABELS[format.value],
-    sortValue: Number(slot.getAttribute('data-sort'))
-  });
-  save_appointments(list);
+  var parts = slot.value.split(' ');
+  var body = {
+    therapist_id: current_therapist.id,
+    appt_date: parts[0],
+    start_time: parts[1],
+    format: format.value,
+    student_note: booking_form.elements['student_note'].value
+  };
+  var request = editing
+    ? api('PUT', '/api/appointments/' + editing.appointment_id, body)
+    : api('POST', '/api/appointments', body);
 
-  dialog.close();
-  render_appointments();
-  show_toast('Booked with ' + current_therapist.name);
+  dialog_submit.disabled = true;
+  request
+    .then(function (data) {
+      dialog.close();
+      if (!editing) show_toast('Request sent to ' + current_therapist.name);
+      else if (data.status === 'requested' && editing.status === 'confirmed') show_toast('New time sent for approval');
+      else show_toast('Appointment updated');
+      return load_appointments();
+    })
+    .catch(function (err) {
+      dialog_error.textContent = err.message;
+    })
+    .then(function () {
+      dialog_submit.disabled = false;
+    });
 });
 
 // the cancel button just closes the popup
@@ -404,25 +389,49 @@ reset_btn.addEventListener('click', function () {
 // one click listener for all "Book a session" buttons, even ones drawn later
 results.addEventListener('click', function (event) {
   var button = event.target.closest('[data-book]');
-  if (button) open_booking(button.getAttribute('data-book'));
-});
-
-// same trick for the cancel buttons in the appointments box
-my_appointments.addEventListener('click', function (event) {
-  var button = event.target.closest('[data-cancel]');
   if (!button) return;
-
-  var key = button.getAttribute('data-cancel');
-  save_appointments(load_appointments().filter(function (a) { return a.key !== key; }));
-  render_appointments();
-  show_toast('Appointment canceled');
+  var id = Number(button.getAttribute('data-book'));
+  var t = therapists.filter(function (item) { return item.id === id; })[0];
+  if (t) open_booking(t, null);
 });
 
-// if another tab books or cancels, keep this tab up to date
-window.addEventListener('storage', render_appointments);
+// Change, Cancel and Remove buttons in the appointments box
+my_appointments.addEventListener('click', function (event) {
+  var change = event.target.closest('[data-change]');
+  var cancel = event.target.closest('[data-cancel]');
+  var remove = event.target.closest('[data-remove]');
+  var button = change || cancel || remove;
+  if (!button) return;
+  var attribute = change ? 'data-change' : cancel ? 'data-cancel' : 'data-remove';
+  var a = find_appointment(Number(button.getAttribute(attribute)));
+  if (!a) return;
+
+  if (change) {
+    var t = therapists.filter(function (item) { return item.id === a.therapist_id; })[0];
+    if (!t) {
+      show_toast('That therapist is not available any more.');
+      return;
+    }
+    open_booking(t, a);
+    return;
+  }
+
+  var when = nice_date(a.appt_date) + ' at ' + nice_time(a.start_time);
+  if (cancel) {
+    if (!confirm('Cancel your session with ' + a.therapist_name + ' on ' + when + '?')) return;
+    api('PUT', '/api/appointments/' + a.appointment_id + '/cancel')
+      .then(function () { show_toast('Appointment cancelled'); return load_appointments(); })
+      .catch(function (err) { show_toast(err.message); });
+    return;
+  }
+
+  // DELETE
+  if (!confirm('Remove your ' + when + ' appointment with ' + a.therapist_name + ' from your list?')) return;
+  api('DELETE', '/api/appointments/' + a.appointment_id)
+    .then(function () { show_toast('Removed from your list'); return load_appointments(); })
+    .catch(function (err) { show_toast(err.message); });
+});
 
 // first draw when the page opens
-fill_select('specialty', 'specialties');
-fill_select('language', 'languages');
-render_results();
-render_appointments();
+load_therapists();
+load_appointments();

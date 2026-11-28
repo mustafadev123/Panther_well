@@ -5,6 +5,11 @@ CREATE DATABASE IF NOT EXISTS pantherwell;
 USE pantherwell;
 
 -- child tables first, a table cannot be dropped while another table points at it
+DROP TABLE IF EXISTS journal_entries;
+DROP TABLE IF EXISTS therapist_ratings;
+DROP TABLE IF EXISTS appointments;
+DROP TABLE IF EXISTS therapist_availability;
+DROP TABLE IF EXISTS therapist_profiles;
 DROP TABLE IF EXISTS wellness_logs;
 DROP TABLE IF EXISTS users;
 
@@ -66,5 +71,171 @@ INSERT INTO wellness_logs (user_id, log_date, sleep_hours, exercise_minutes, med
 (1, CURDATE() - INTERVAL 3 DAY, 8.0, 45, 10, 4, 'Exams done, slept well.'),
 (1, CURDATE() - INTERVAL 2 DAY, 7.5, 30, 15, 3, 'Walked around Centennial Park.'),
 (1, CURDATE() - INTERVAL 1 DAY, 8.0, 25, 10, 3, NULL);
+
+-- ==========================================================
+-- Therapists and appointments
+-- ==========================================================
+
+-- more approved therapists so students have people to choose from (password pass123)
+INSERT INTO users (username, first_name, last_name, email, password, salt, role, status) VALUES
+('aokafor', 'Amara', 'Okafor', 'aokafor@pantherwell.org', 'd0848f842966ab0b3c8145f138491f348f6f49c0aec833f403b1685b1431e12fd68b4739b405d5084c277f8ac6c864e157f2b306b33b0b5813538a28b451ef6e', 'e75c17cdec599c9859b6fb139c71bdd9', 'therapist', 'active'),
+('shaddad', 'Samir', 'Haddad', 'shaddad@pantherwell.org', 'd0848f842966ab0b3c8145f138491f348f6f49c0aec833f403b1685b1431e12fd68b4739b405d5084c277f8ac6c864e157f2b306b33b0b5813538a28b451ef6e', 'e75c17cdec599c9859b6fb139c71bdd9', 'therapist', 'active'),
+('praman', 'Priya', 'Raman', 'praman@pantherwell.org', 'd0848f842966ab0b3c8145f138491f348f6f49c0aec833f403b1685b1431e12fd68b4739b405d5084c277f8ac6c864e157f2b306b33b0b5813538a28b451ef6e', 'e75c17cdec599c9859b6fb139c71bdd9', 'therapist', 'active'),
+('lfernandez', 'Lucia', 'Fernandez', 'lfernandez@pantherwell.org', 'd0848f842966ab0b3c8145f138491f348f6f49c0aec833f403b1685b1431e12fd68b4739b405d5084c277f8ac6c864e157f2b306b33b0b5813538a28b451ef6e', 'e75c17cdec599c9859b6fb139c71bdd9', 'therapist', 'active');
+
+-- the public profile students see, one row per therapist
+-- SET columns can hold any mix of the listed values, like 'Anxiety,Sleep'
+CREATE TABLE therapist_profiles (
+	therapist_id     INT PRIMARY KEY,
+	credentials      VARCHAR(20)  NOT NULL,
+	title            VARCHAR(100) NOT NULL,
+	years_experience TINYINT      NOT NULL DEFAULT 0,
+	bio              VARCHAR(1000),
+	specialties      SET('Academic stress', 'Anxiety', 'Cultural adjustment', 'Depression',
+	                     'Grief and loss', 'Relationships', 'Sleep', 'Trauma') NOT NULL,
+	languages        VARCHAR(200) NOT NULL DEFAULT 'English',
+	formats          SET('video', 'in-person') NOT NULL,
+	accepting_new    BOOLEAN NOT NULL DEFAULT TRUE,
+	updated_at       TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+	FOREIGN KEY (therapist_id) REFERENCES users(user_id) ON DELETE CASCADE
+);
+
+-- weekly hours: one row per 50 minute session a therapist offers each week
+-- day_of_week: 0 = Sunday, 1 = Monday ... 6 = Saturday (same as JavaScript's getDay)
+CREATE TABLE therapist_availability (
+	availability_id INT AUTO_INCREMENT PRIMARY KEY,
+	therapist_id    INT     NOT NULL,
+	day_of_week     TINYINT NOT NULL,
+	start_time      TIME    NOT NULL,
+	FOREIGN KEY (therapist_id) REFERENCES users(user_id) ON DELETE CASCADE,
+	UNIQUE KEY one_slot (therapist_id, day_of_week, start_time),
+	CHECK (day_of_week BETWEEN 0 AND 6)
+);
+
+-- a student booking a session with a therapist
+-- requested -> confirmed or rejected by the therapist, cancelled by either side
+CREATE TABLE appointments (
+	appointment_id INT AUTO_INCREMENT PRIMARY KEY,
+	student_id     INT  NOT NULL,
+	therapist_id   INT  NOT NULL,
+	appt_date      DATE NOT NULL,
+	start_time     TIME NOT NULL,
+	format         ENUM('video', 'in-person') NOT NULL,
+	status         ENUM('requested', 'confirmed', 'rejected', 'cancelled') NOT NULL DEFAULT 'requested',
+	student_note   VARCHAR(500),
+	created_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+	updated_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+	-- 1 while the booking holds the slot, NULL once it is rejected or cancelled
+	holds_slot     TINYINT AS (IF(status IN ('requested', 'confirmed'), 1, NULL)) STORED,
+	FOREIGN KEY (student_id)   REFERENCES users(user_id) ON DELETE CASCADE,
+	FOREIGN KEY (therapist_id) REFERENCES users(user_id) ON DELETE CASCADE,
+	-- NULLs never clash in a unique key, so a cancelled booking frees the slot
+	-- but two live bookings for the same therapist, day and time are impossible
+	UNIQUE KEY no_double_booking (therapist_id, appt_date, start_time, holds_slot)
+);
+
+-- star ratings students leave for therapists (one per student per therapist)
+CREATE TABLE therapist_ratings (
+	rating_id    INT AUTO_INCREMENT PRIMARY KEY,
+	therapist_id INT     NOT NULL,
+	student_id   INT     NOT NULL,
+	stars        TINYINT NOT NULL,
+	comment      VARCHAR(500),
+	created_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+	FOREIGN KEY (therapist_id) REFERENCES users(user_id) ON DELETE CASCADE,
+	FOREIGN KEY (student_id)   REFERENCES users(user_id) ON DELETE CASCADE,
+	UNIQUE KEY one_rating (therapist_id, student_id),
+	CHECK (stars BETWEEN 1 AND 5)
+);
+
+-- sample data is matched by username, so it works whatever ids the users got
+INSERT INTO therapist_profiles (therapist_id, credentials, title, years_experience, bio, specialties, languages, formats, accepting_new)
+SELECT u.user_id, p.credentials, p.title, p.years, p.bio, p.specialties, p.languages, p.formats, p.accepting
+FROM users u JOIN (
+	SELECT 'ecarter' AS username, 'LCSW' AS credentials, 'Licensed clinical social worker' AS title, 7 AS years,
+	       'I help students manage anxiety and work through relationship stress, one practical step at a time.' AS bio,
+	       'Anxiety,Relationships' AS specialties, 'English, Spanish' AS languages, 'video,in-person' AS formats, TRUE AS accepting
+	UNION ALL SELECT 'dnguyen', 'PhD', 'Clinical psychologist', 12,
+	       'My focus is depression, trauma recovery and getting your sleep back on track.',
+	       'Depression,Sleep,Trauma', 'English, Vietnamese', 'in-person', TRUE
+	UNION ALL SELECT 'aokafor', 'PsyD', 'Licensed psychologist', 9,
+	       'Exam season, deadlines, imposter feelings: I work with students on academic stress and anxiety.',
+	       'Academic stress,Anxiety', 'English, French', 'video,in-person', TRUE
+	UNION ALL SELECT 'shaddad', 'LPC', 'Licensed professional counselor', 6,
+	       'Moving to a new country or city is hard. I support students with depression and cultural adjustment.',
+	       'Cultural adjustment,Depression', 'English, Arabic', 'video', TRUE
+	UNION ALL SELECT 'praman', 'LMFT', 'Marriage and family therapist', 8,
+	       'I work with relationships, family conflict, and grief after loss.',
+	       'Grief and loss,Relationships', 'English, Hindi, Tamil', 'video,in-person', FALSE
+	UNION ALL SELECT 'lfernandez', 'LPC', 'Licensed professional counselor', 4,
+	       'Short, focused sessions on sleep habits, stress and anxiety for busy students.',
+	       'Academic stress,Anxiety,Sleep', 'English, Spanish', 'video', TRUE
+) p ON p.username = u.username;
+
+INSERT INTO therapist_availability (therapist_id, day_of_week, start_time)
+SELECT u.user_id, a.day_of_week, a.start_time
+FROM users u JOIN (
+	SELECT 'ecarter' AS username, 1 AS day_of_week, '10:00' AS start_time
+	UNION ALL SELECT 'ecarter', 1, '14:00'   UNION ALL SELECT 'ecarter', 3, '11:00'   UNION ALL SELECT 'ecarter', 4, '15:00'
+	UNION ALL SELECT 'dnguyen', 2, '09:00'   UNION ALL SELECT 'dnguyen', 5, '10:00'   UNION ALL SELECT 'dnguyen', 5, '15:00'
+	UNION ALL SELECT 'aokafor', 1, '13:00'   UNION ALL SELECT 'aokafor', 3, '10:00'   UNION ALL SELECT 'aokafor', 4, '13:00'
+	UNION ALL SELECT 'shaddad', 2, '14:00'   UNION ALL SELECT 'shaddad', 2, '16:00'   UNION ALL SELECT 'shaddad', 4, '10:00'
+	UNION ALL SELECT 'praman', 3, '14:00'    UNION ALL SELECT 'praman', 5, '13:00'
+	UNION ALL SELECT 'lfernandez', 1, '15:00' UNION ALL SELECT 'lfernandez', 2, '11:00' UNION ALL SELECT 'lfernandez', 5, '09:00'
+) a ON a.username = u.username;
+
+INSERT INTO therapist_ratings (therapist_id, student_id, stars, comment)
+SELECT t.user_id, s.user_id, r.stars, r.comment
+FROM (
+	SELECT 'ecarter' AS therapist, 'ppatel4' AS student, 5 AS stars, 'Really easy to talk to.' AS comment
+	UNION ALL SELECT 'ecarter', 'mjohnson9', 4, NULL
+	UNION ALL SELECT 'dnguyen', 'sramirez2', 5, 'Helped me fix my sleep schedule.'
+	UNION ALL SELECT 'aokafor', 'jlee12', 5, 'Great before finals.'
+	UNION ALL SELECT 'aokafor', 'ppatel4', 5, NULL
+	UNION ALL SELECT 'shaddad', 'mjohnson9', 4, NULL
+	UNION ALL SELECT 'praman', 'sramirez2', 5, NULL
+	UNION ALL SELECT 'lfernandez', 'jlee12', 4, 'Short and useful sessions.'
+) r
+JOIN users t ON t.username = r.therapist
+JOIN users s ON s.username = r.student;
+
+-- two bookings with Emily Carter on the next Monday, so her dashboard is not empty
+-- (9 - DAYOFWEEK(today)) days from today always lands on a Monday 1 to 8 days away
+INSERT INTO appointments (student_id, therapist_id, appt_date, start_time, format, status, student_note)
+SELECT s.user_id, t.user_id, CURDATE() + INTERVAL (9 - DAYOFWEEK(CURDATE())) DAY, b.start_time, b.format, b.status, b.note
+FROM (
+	SELECT 'jlee12' AS student, '10:00' AS start_time, 'video' AS format, 'requested' AS status,
+	       'First time trying counseling, mostly exam anxiety.' AS note
+	UNION ALL SELECT 'ppatel4', '14:00', 'in-person', 'confirmed', NULL
+) b
+JOIN users s ON s.username = b.student
+JOIN users t ON t.username = 'ecarter';
+
+-- ==========================================================
+-- Private journal
+-- ==========================================================
+
+-- a student's private journal, only the owner can ever read an entry
+CREATE TABLE journal_entries (
+	entry_id   INT AUTO_INCREMENT PRIMARY KEY,
+	user_id    INT          NOT NULL,
+	title      VARCHAR(150) NOT NULL,
+	body       TEXT         NOT NULL,
+	mood       ENUM('great', 'good', 'okay', 'low', 'bad') NOT NULL DEFAULT 'okay',
+	created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+	updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+	FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+);
+
+-- updated_at matches created_at so the sample entries do not show as edited
+INSERT INTO journal_entries (user_id, title, body, mood, created_at, updated_at)
+SELECT u.user_id, j.title, j.body, j.mood, NOW() - INTERVAL j.days_ago DAY, NOW() - INTERVAL j.days_ago DAY
+FROM users u JOIN (
+	SELECT 'jlee12' AS username, 'Before the chem midterm' AS title,
+	       'Could not focus at all today. Kept rereading the same page. Going to try the library tomorrow instead of my room.' AS body,
+	       'low' AS mood, 5 AS days_ago
+	UNION ALL SELECT 'jlee12', 'Midterm is done',
+	       'It went better than I expected. Got food with friends after and actually relaxed for once.', 'great', 2
+) j ON j.username = u.username;
 
 SELECT user_id, username, email, role, status FROM users;

@@ -30,49 +30,137 @@
       <h1>Welcome, <span data-user-name>there</span></h1>
       <p class="muted">
         <span class="badge badge-active">Verified</span>
-        Your account has been approved by GSU Wellness, so students can find you.
+        Your account has been approved by GSU Wellness.
       </p>
     </section>
 
-    <!-- each card is one part of the therapist workflow -->
-    <section class="cards">
-      <article class="card">
-        <h3>Availability</h3>
-        <p>Set the weekly hours students can book with you.</p>
-        <p class="soon">Coming in the next update</p>
-      </article>
-      <article class="card">
-        <h3>Appointment requests</h3>
-        <p>Accept or reject sessions that students have requested.</p>
-        <p class="soon">Coming in the next update</p>
-      </article>
-      <article class="card">
-        <h3>Upcoming sessions</h3>
-        <p>See who you are meeting and when, and cancel if you need to.</p>
-        <p class="soon">Coming in the next update</p>
-      </article>
-      <article class="card">
-        <h3>Session notes</h3>
-        <p>Private notes for each session, with an AI summary.</p>
-        <p class="soon">Planned</p>
-      </article>
-      <article class="card">
-        <h3>Support requests</h3>
-        <p>Urgent requests from students that are assigned to you.</p>
-        <p class="soon">Planned</p>
-      </article>
-      <article class="card">
-        <h3>Shared wellness data</h3>
-        <p>Wellness trends from students who choose to share them with you.</p>
-        <p class="soon">Planned</p>
-      </article>
+    <!-- shown by therapist.js until the profile is filled in -->
+    <p id="profile_missing" class="notice" hidden>
+      Students cannot find you yet. <a href="#profile_form">Fill in your profile</a> and add some weekly hours.
+    </p>
+
+    <section class="stats" aria-label="Your numbers">
+      <div class="stat"><span class="stat-label">Requests waiting</span><span id="count_requests" class="stat-value">-</span></div>
+      <div class="stat"><span class="stat-label">Upcoming sessions</span><span id="count_upcoming" class="stat-value">-</span></div>
+      <div class="stat"><span class="stat-label">Weekly hours offered</span><span id="count_hours" class="stat-value">-</span></div>
     </section>
+
+    <div class="layout">
+
+      <!-- left side: the weekly hours students can book -->
+      <aside class="sidebar">
+        <section class="panel" aria-labelledby="hours_title">
+          <h2 id="hours_title">Weekly hours</h2>
+          <p class="muted small">Each time is a 50 minute session students can request.</p>
+
+          <form id="hours_form" class="hours-form">
+            <label class="field">
+              <span>Day</span>
+              <select name="day_of_week">
+                <option value="1">Monday</option>
+                <option value="2">Tuesday</option>
+                <option value="3">Wednesday</option>
+                <option value="4">Thursday</option>
+                <option value="5">Friday</option>
+                <option value="6">Saturday</option>
+                <option value="0">Sunday</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Start time</span>
+              <!-- filled with 7:00 AM to 8:00 PM by therapist.js -->
+              <select name="start_time"></select>
+            </label>
+            <button class="primary-btn" type="submit">Add time</button>
+          </form>
+          <p id="hours_error" class="error" role="alert"></p>
+
+          <div id="hours_list"></div>
+        </section>
+      </aside>
+
+      <!-- right side: the sessions students have booked -->
+      <div>
+        <section class="panel admin-section" aria-labelledby="requests_title">
+          <h2 id="requests_title">Appointment requests</h2>
+          <div id="requests_list"></div>
+        </section>
+
+        <section class="panel admin-section" aria-labelledby="upcoming_title">
+          <h2 id="upcoming_title">Upcoming sessions</h2>
+          <div id="upcoming_list"></div>
+        </section>
+
+        <details class="panel admin-section">
+          <summary><h2>Past and closed</h2></summary>
+          <div id="closed_list"></div>
+        </details>
+      </div>
+    </div>
+
+    <!-- the public profile students see on the Find a therapist page -->
+    <form id="profile_form" class="panel profile-form" novalidate>
+      <h2>Your public profile</h2>
+      <p class="muted small">This is what students see when they search for a therapist.</p>
+
+      <div class="field-row">
+        <label class="field">
+          <span>Credentials</span>
+          <input type="text" name="credentials" maxlength="20" placeholder="LPC, LCSW, PhD..." required>
+        </label>
+        <label class="field">
+          <span>Years of experience</span>
+          <input type="number" name="years_experience" min="0" max="60" step="1" required>
+        </label>
+      </div>
+
+      <label class="field">
+        <span>Job title</span>
+        <input type="text" name="title" maxlength="100" placeholder="Licensed professional counselor" required>
+      </label>
+
+      <label class="field">
+        <span>Short bio (optional)</span>
+        <textarea name="bio" rows="3" maxlength="1000" placeholder="How you work with students"></textarea>
+      </label>
+
+      <fieldset class="field">
+        <legend>Topics you help with</legend>
+        <!-- checkboxes are built from the list the server sends -->
+        <div id="specialty_options" class="format-options"></div>
+      </fieldset>
+
+      <label class="field">
+        <span>Languages (separate with commas)</span>
+        <input type="text" name="languages" maxlength="200" placeholder="English, Spanish" required>
+      </label>
+
+      <fieldset class="field">
+        <legend>Session types</legend>
+        <div class="format-options">
+          <label><input type="checkbox" name="formats" value="video"><span>Video call</span></label>
+          <label><input type="checkbox" name="formats" value="in-person"><span>In person</span></label>
+        </div>
+      </fieldset>
+
+      <label class="check">
+        <input type="checkbox" name="accepting_new">
+        <span>I am taking new students</span>
+      </label>
+
+      <p id="profile_error" class="error" role="alert"></p>
+      <button id="profile_save" class="primary-btn" type="submit">Save profile</button>
+    </form>
   </main>
+
+  <!-- small message that pops up after a change -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <footer class="site-footer">
     <p>If you are in crisis, call or text 988 (Suicide and Crisis Lifeline). In an emergency, call 911.</p>
   </footer>
 
   <script src="script.js"></script>
+  <script src="therapist.js"></script>
 </body>
 </html>
