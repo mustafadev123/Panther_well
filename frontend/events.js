@@ -83,6 +83,7 @@ function event_card(e) {
   else rsvp = '<button class="toggle-btn" type="button" data-rsvp="' + e.event_id + '">I am going</button>';
 
   // rel="noopener" stops the new tab from controlling this one
+  var ics = e.is_past ? '' : '<button class="toggle-btn btn-icon" type="button" data-ics="' + e.event_id + '">' + pw_icon('download', 16) + 'Add to calendar</button>';
   var pin = e.pin_url ? '<a class="link-out" href="' + esc(e.pin_url) + '" target="_blank" rel="noopener noreferrer">View on PIN</a>' : '';
   var admin = can_manage
     ? '<button class="toggle-btn" type="button" data-edit="' + e.event_id + '">Edit</button>' +
@@ -103,7 +104,7 @@ function event_card(e) {
         <p class="details">${esc(e.location)}</p>
         ${e.description ? '<p>' + esc(e.description) + '</p>' : ''}
         <p class="muted small">${going}</p>
-        <div class="row-actions event-actions">${rsvp}${pin}${admin}</div>
+        <div class="row-actions event-actions">${rsvp}${ics}${pin}${admin}</div>
       </div>
     </article>`;
 }
@@ -112,6 +113,7 @@ function render() {
   var f = event_filters.elements;
   var search = f['search'].value.trim().toLowerCase();
   var list = events.filter(function (e) {
+    if (selected_day) return e.starts_at.slice(0, 10) === selected_day; // a picked day shows everything on it, past or not
     if (!f['past'].checked && e.is_past) return false;
     if (f['category'].value !== 'all' && e.category !== f['category'].value) return false;
     if (search && (e.title + ' ' + e.location + ' ' + (e.description || '')).toLowerCase().indexOf(search) === -1) return false;
@@ -121,7 +123,102 @@ function render() {
     '<p class="empty">No events match. Try another category, or show past events.</p>';
   var upcoming = events.filter(function (e) { return !e.is_past; }).length;
   event_count.textContent = upcoming + (upcoming === 1 ? ' upcoming event' : ' upcoming events');
+  var note = document.querySelector('#day_note');
+  note.hidden = !selected_day;
+  if (selected_day) note.innerHTML = 'Showing ' + list.length + (list.length === 1 ? ' event' : ' events') + ' on <strong>' +
+    to_date(selected_day + 'T00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }) +
+    '</strong> <button class="link-btn" type="button" id="clear_day">Show all days</button>';
+  render_calendar();
 }
+
+/* ---------- month calendar ---------- */
+
+var cal_month = new Date(); cal_month.setDate(1);
+var selected_day = null;
+
+function day_key(d) {
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
+function render_calendar() {
+  document.querySelector('#cal_title').textContent = cal_month.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  var days_with = {};
+  events.forEach(function (e) {
+    var k = e.starts_at.slice(0, 10);
+    days_with[k] = days_with[k] || { count: 0, going: false };
+    days_with[k].count++;
+    if (e.going) days_with[k].going = true;
+  });
+  var today = day_key(new Date());
+  // weeks start on Monday; blank cells before the 1st
+  var first = new Date(cal_month.getFullYear(), cal_month.getMonth(), 1);
+  var blanks = (first.getDay() + 6) % 7;
+  var days_in = new Date(cal_month.getFullYear(), cal_month.getMonth() + 1, 0).getDate();
+  var html = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map(function (d) { return '<span class="cal-dow" aria-hidden="true">' + d + '</span>'; }).join('');
+  for (var b = 0; b < blanks; b++) html += '<span></span>';
+  for (var d = 1; d <= days_in; d++) {
+    var date = new Date(cal_month.getFullYear(), cal_month.getMonth(), d);
+    var k = day_key(date);
+    var info = days_with[k];
+    var label = date.toLocaleDateString('en-US', { month: 'long', day: 'numeric' }) +
+      (info ? ', ' + info.count + (info.count === 1 ? ' event' : ' events') + (info.going ? ', you are going' : '') : ', no events');
+    html += '<button type="button" class="cal-day' + (k === today ? ' today' : '') + (k === selected_day ? ' selected' : '') +
+      (info ? ' has' : '') + '" data-day="' + k + '" aria-label="' + label + '" aria-pressed="' + (k === selected_day) + '"' +
+      (info ? '' : ' disabled') + '>' + d + (info ? '<span class="cal-dot' + (info.going ? ' going' : '') + '"></span>' : '') + '</button>';
+  }
+  document.querySelector('#calendar').innerHTML = html;
+}
+
+document.querySelector('#calendar').addEventListener('click', function (event) {
+  var b = event.target.closest('[data-day]');
+  if (!b) return;
+  var k = b.getAttribute('data-day');
+  selected_day = selected_day === k ? null : k;
+  render();
+});
+document.querySelector('#cal_prev').addEventListener('click', function () { cal_month.setMonth(cal_month.getMonth() - 1); render_calendar(); });
+document.querySelector('#cal_next').addEventListener('click', function () { cal_month.setMonth(cal_month.getMonth() + 1); render_calendar(); });
+document.querySelector('#day_note').addEventListener('click', function (event) {
+  if (event.target.id === 'clear_day') { selected_day = null; render(); }
+});
+
+/* ---------- add to calendar (.ics file) ---------- */
+
+// "2026-12-01T14:30" turns into "20261201T143000" (a local time, which calendar apps accept)
+function ics_time(value) {
+  return value.replace(/[-:]/g, '') + '00';
+}
+
+// .ics text needs backslashes, commas, semicolons and line breaks escaped
+function ics_text(value) {
+  return String(value || '').replace(/\\/g, '\\\\').replace(/([,;])/g, '\\$1').replace(/\r?\n/g, '\\n');
+}
+
+// events without an end time get one hour
+function event_end(e) {
+  if (e.ends_at) return e.ends_at;
+  var d = to_date(e.starts_at);
+  d.setHours(d.getHours() + 1);
+  return day_key(d) + 'T' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+}
+
+function download_ics(e) {
+  var lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//PantherWell//Events//EN', 'BEGIN:VEVENT',
+    'UID:pantherwell-event-' + e.event_id + '@pantherwell',
+    'DTSTAMP:' + new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z',
+    'DTSTART:' + ics_time(e.starts_at), 'DTEND:' + ics_time(event_end(e)),
+    'SUMMARY:' + ics_text(e.title), 'LOCATION:' + ics_text(e.location),
+    'DESCRIPTION:' + ics_text((e.description || '') + (e.pin_url ? '\n' + e.pin_url : '')),
+    'END:VEVENT', 'END:VCALENDAR'];
+  var link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([lines.join('\r\n')], { type: 'text/calendar' }));
+  link.download = e.title.replace(/[^a-z0-9]+/gi, '-').toLowerCase() + '.ics';
+  document.body.appendChild(link);
+  link.click();
+  setTimeout(function () { URL.revokeObjectURL(link.href); link.remove(); }, 1000);
+  show_toast('Calendar file downloaded');
+}
+
 
 // READ
 function load_events() {
@@ -196,11 +293,12 @@ event_form.addEventListener('submit', function (event) {
 list_box.addEventListener('click', function (event) {
   var b = event.target.closest('button');
   if (!b) return;
-  var id = Number(b.getAttribute('data-rsvp') || b.getAttribute('data-unrsvp') || b.getAttribute('data-edit') || b.getAttribute('data-delete'));
+  var id = Number(b.getAttribute('data-rsvp') || b.getAttribute('data-unrsvp') || b.getAttribute('data-edit') || b.getAttribute('data-delete') || b.getAttribute('data-ics'));
   var e = events.filter(function (x) { return x.event_id === id; })[0];
   if (!e) return;
 
   if (b.hasAttribute('data-edit')) { open_form(e); return; }
+  if (b.hasAttribute('data-ics')) { download_ics(e); return; }
 
   var request;
   if (b.hasAttribute('data-rsvp')) request = api('POST', '/api/events/' + id + '/rsvp').then(function () { show_toast('See you there!'); });

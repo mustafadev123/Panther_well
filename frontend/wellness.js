@@ -51,27 +51,13 @@ function api(method, url, body) {
 
 /* ---------- wellness score ---------- */
 
-// turns one day into a score out of 100
-// sleep 40 points, exercise 20, meditation 15, low stress 25
+// the score formula lives in script.js (pw_score) so the dashboard and therapist view use the same one
 function wellness_score(log) {
-  var sleep;
-  if (log.sleep_hours < 7) sleep = (log.sleep_hours / 7) * 40;        // too little sleep
-  else if (log.sleep_hours <= 9) sleep = 40;                           // 7 to 9 hours is the goal
-  else sleep = Math.max(0, 40 - (log.sleep_hours - 9) * 10);          // a lot more than 9 also loses points
-
-  var exercise = Math.min(log.exercise_minutes / 30, 1) * 20;          // 30 minutes gets full points
-  var meditation = Math.min(log.meditation_minutes / 10, 1) * 15;      // 10 minutes gets full points
-  var stress = ((10 - log.stress_level) / 9) * 25;                     // stress 1 is best, 10 is worst
-
-  return Math.round(sleep + exercise + meditation + stress);
+  return pw_score(log);
 }
 
-// a word to go with the score so the number means something
 function score_label(score) {
-  if (score >= 80) return 'Great';
-  if (score >= 60) return 'Good';
-  if (score >= 40) return 'Fair';
-  return 'Low';
+  return pw_band(score).label;
 }
 
 /* ---------- drawing the page ---------- */
@@ -90,40 +76,139 @@ function average(list, pick) {
   return total / list.length;
 }
 
-// the four numbers at the top of the page, based on the 7 most recent logs
+// "2026-11-27" for n days before today
+function day_iso(days_back) {
+  var d = new Date();
+  d.setDate(d.getDate() - days_back);
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
+// the score ring, sparkline and averages at the top, based on the 7 most recent logs
 function render_stats() {
   var recent = logs.slice(0, 7);
   var has_data = recent.length > 0;
-  document.querySelector('#stat_score').textContent =
-    has_data ? Math.round(average(recent, wellness_score)) + ' / 100' : '-';
+  document.querySelector('#hero_ring').innerHTML =
+    pw_ring(has_data ? Math.round(average(recent, wellness_score)) : null, 170, has_data ? undefined : 'No data yet');
+  document.querySelector('#hero_spark').innerHTML = has_data
+    ? pw_sparkline(recent.slice().reverse().map(wellness_score), 260, 48, 0, 100) +
+      '<p class="muted small">Score of each of your last ' + recent.length + ' check-ins, newest on the right</p>'
+    : '<p class="muted">Save your first check-in and your score shows up here.</p>';
   document.querySelector('#stat_sleep').textContent =
     has_data ? average(recent, function (l) { return l.sleep_hours; }).toFixed(1) + ' h' : '-';
   document.querySelector('#stat_exercise').textContent =
     has_data ? Math.round(average(recent, function (l) { return l.exercise_minutes; })) + ' min' : '-';
+  document.querySelector('#stat_meditation').textContent =
+    has_data ? Math.round(average(recent, function (l) { return l.meditation_minutes; })) + ' min' : '-';
   document.querySelector('#stat_stress').textContent =
     has_data ? average(recent, function (l) { return l.stress_level; }).toFixed(1) + ' / 10' : '-';
 }
 
-// one bar per day for the last 14 logs, oldest on the left
+/* ---------- trend chart ---------- */
+// one line, one y axis, days without a log leave a gap; hover (or tap) shows that day's numbers
+
+var chart_controls = document.querySelector('#chart_controls');
+var chart_range = 30;
+var METRICS = {
+  score: { label: 'Wellness score', unit: '', pick: wellness_score, max: function () { return 100; }, step: 25 },
+  sleep_hours: { label: 'Sleep', unit: ' h', pick: function (l) { return l.sleep_hours; }, max: function (m) { return Math.max(10, Math.ceil(m / 2) * 2); }, step: 2 },
+  stress_level: { label: 'Stress', unit: ' / 10', pick: function (l) { return l.stress_level; }, max: function () { return 10; }, step: 2 },
+  exercise_minutes: { label: 'Exercise', unit: ' min', pick: function (l) { return l.exercise_minutes; }, max: function (m) { return Math.max(60, Math.ceil(m / 30) * 30); }, step: 30 },
+  meditation_minutes: { label: 'Meditation', unit: ' min', pick: function (l) { return l.meditation_minutes; }, max: function (m) { return Math.max(20, Math.ceil(m / 10) * 10); }, step: 10 }
+};
+
 function render_trend() {
-  var recent = logs.slice(0, 14).reverse();
-  trend.innerHTML = '';
-  if (recent.length === 0) {
-    trend.innerHTML = '<p class="muted">Your trend will show up after your first log.</p>';
+  var metric = METRICS[chart_controls.elements['metric'].value];
+  var by_date = {};
+  logs.forEach(function (l) { by_date[l.log_date] = l; });
+
+  // one slot per day, oldest first
+  var days = [];
+  for (var i = chart_range - 1; i >= 0; i--) {
+    var d = day_iso(i);
+    days.push({ date: d, log: by_date[d] || null, value: by_date[d] ? Number(metric.pick(by_date[d])) : null });
+  }
+  var present = days.filter(function (d) { return d.value !== null; });
+  if (present.length === 0) {
+    trend.innerHTML = '<p class="empty">' + pw_icon('wellness', 28) + '<br>No check-ins in the last ' + chart_range + ' days yet.</p>';
     return;
   }
-  recent.forEach(function (log) {
-    var score = wellness_score(log);
-    var bar = document.createElement('div');
-    bar.className = 'trend-bar';
-    bar.title = nice_date(log.log_date) + ': ' + score + ' out of 100';
-    // the bar is score pixels tall (100 at most) with the number sitting right on top of it
-    bar.innerHTML = '<span class="trend-track"><span class="trend-num">' + score + '</span>' +
-                    '<span class="trend-fill" style="height:' + score + 'px"></span></span>' +
-                    '<span class="trend-date">' + nice_date(log.log_date, true) + '</span>';
-    trend.appendChild(bar);
+
+  var W = Math.max(280, trend.clientWidth), H = 230;
+  var m = { left: 40, right: 14, top: 14, bottom: 30 };
+  var top_value = metric.max(Math.max.apply(null, present.map(function (d) { return d.value; })));
+  var x = function (i) { return m.left + (days.length === 1 ? 0 : i * (W - m.left - m.right) / (days.length - 1)); };
+  var y = function (v) { return m.top + (1 - v / top_value) * (H - m.top - m.bottom); };
+
+  var svg = '<svg class="line-chart" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' +
+            metric.label + ' over the last ' + chart_range + ' days">';
+  // grid lines and y labels
+  for (var t = 0; t <= top_value; t += metric.step) {
+    svg += '<line class="grid" x1="' + m.left + '" x2="' + (W - m.right) + '" y1="' + y(t) + '" y2="' + y(t) + '"/>' +
+           '<text class="axis" x="' + (m.left - 8) + '" y="' + (y(t) + 4) + '" text-anchor="end">' + t + '</text>';
+  }
+  // x labels: every day for a week, about every 7th day for a month
+  var every = chart_range <= 7 ? 1 : 7;
+  days.forEach(function (d, i) {
+    if ((days.length - 1 - i) % every !== 0) return;
+    var label = chart_range <= 7
+      ? new Date(d.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short' })
+      : nice_date(d.date, true);
+    // the last label ends at the right edge so it is never cut off
+    var anchor = i === days.length - 1 && chart_range > 7 ? 'end' : 'middle';
+    svg += '<text class="axis" x="' + x(i) + '" y="' + (H - 8) + '" text-anchor="' + anchor + '">' + label + '</text>';
   });
+  // the line, broken where a day has no log
+  var path = '', pen = false;
+  days.forEach(function (d, i) {
+    if (d.value === null) { pen = false; return; }
+    path += (pen ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(d.value).toFixed(1) + ' ';
+    pen = true;
+  });
+  svg += '<path class="series" d="' + path + '"/>';
+  days.forEach(function (d, i) {
+    if (d.value !== null) svg += '<circle class="point" cx="' + x(i).toFixed(1) + '" cy="' + y(d.value).toFixed(1) + '" r="4"/>';
+  });
+  // hover layer: crosshair + highlighted point, moved by the mouse handler below
+  svg += '<line class="crosshair" y1="' + m.top + '" y2="' + (H - m.bottom) + '" visibility="hidden"/>' +
+         '<circle class="point-hover" r="6" visibility="hidden"/>' +
+         '<rect class="hit" x="' + m.left + '" y="0" width="' + (W - m.left - m.right) + '" height="' + H + '" fill="transparent"/></svg>' +
+         '<div class="chart-tip" hidden></div>';
+  trend.innerHTML = svg;
+
+  var hit = trend.querySelector('.hit'), cross = trend.querySelector('.crosshair');
+  var dot = trend.querySelector('.point-hover'), tip = trend.querySelector('.chart-tip');
+  function show(client_x) {
+    var box = trend.querySelector('svg').getBoundingClientRect();
+    var px = (client_x - box.left) * (W / box.width);
+    var i = Math.round((px - m.left) / ((W - m.left - m.right) / Math.max(1, days.length - 1)));
+    i = Math.max(0, Math.min(days.length - 1, i));
+    var d = days[i];
+    cross.setAttribute('x1', x(i)); cross.setAttribute('x2', x(i)); cross.setAttribute('visibility', 'visible');
+    if (d.value !== null) {
+      dot.setAttribute('cx', x(i)); dot.setAttribute('cy', y(d.value)); dot.setAttribute('visibility', 'visible');
+    } else dot.setAttribute('visibility', 'hidden');
+    tip.hidden = false;
+    tip.innerHTML = '<strong>' + nice_date(d.date) + '</strong><br>' + (d.value === null ? 'No check-in'
+      : metric.label + ': ' + d.value + metric.unit + (metric === METRICS.score ? ' (' + score_label(d.value) + ')' : ''));
+    var left = (x(i) / W) * box.width;
+    tip.style.left = Math.min(Math.max(left, 70), box.width - 70) + 'px';
+  }
+  function hide() { cross.setAttribute('visibility', 'hidden'); dot.setAttribute('visibility', 'hidden'); tip.hidden = true; }
+  hit.addEventListener('mousemove', function (e) { show(e.clientX); });
+  hit.addEventListener('touchstart', function (e) { show(e.touches[0].clientX); }, { passive: true });
+  hit.addEventListener('mouseleave', hide);
 }
+
+chart_controls.addEventListener('change', render_trend);
+chart_controls.addEventListener('click', function (event) {
+  var b = event.target.closest('[data-range]');
+  if (!b) return;
+  chart_range = Number(b.getAttribute('data-range'));
+  chart_controls.querySelectorAll('[data-range]').forEach(function (x) { x.setAttribute('aria-pressed', String(x === b)); });
+  render_trend();
+});
+var resize_timer = null;
+window.addEventListener('resize', function () { clearTimeout(resize_timer); resize_timer = setTimeout(render_trend, 150); });
 
 // builds one log card, textContent is used for the notes so typed html is never run
 function log_card(log) {
@@ -133,7 +218,7 @@ function log_card(log) {
   card.innerHTML = `
     <div class="log-head">
       <h3>${nice_date(log.log_date)}</h3>
-      <span class="score">${score} <small>${score_label(score)}</small></span>
+      <span class="score score-${pw_band(score).cls}">${score} <small>${score_label(score)}</small></span>
     </div>
     <ul class="tags">
       <li>Sleep ${log.sleep_hours} h</li>
@@ -186,9 +271,12 @@ function today_iso() {
 function reset_form() {
   editing_id = null;
   log_form.reset();
+  log_form.elements['exercise_minutes'].max = 180;
+  log_form.elements['meditation_minutes'].max = 60;
+  log_form.elements['sleep_hours'].max = 14;
   log_form.elements['log_date'].value = today_iso();
   log_form.elements['log_date'].max = today_iso(); // no logging the future
-  stress_out.textContent = log_form.elements['stress_level'].value;
+  update_outputs();
   form_title.textContent = "Add today's check-in";
   save_btn.textContent = 'Save check-in';
   cancel_edit.hidden = true;
@@ -201,12 +289,14 @@ function start_edit(id) {
   if (!log) return;
   editing_id = id;
   log_form.elements['log_date'].value = log.log_date;
-  log_form.elements['sleep_hours'].value = log.sleep_hours;
-  log_form.elements['exercise_minutes'].value = log.exercise_minutes;
-  log_form.elements['meditation_minutes'].value = log.meditation_minutes;
-  log_form.elements['stress_level'].value = log.stress_level;
+  ['sleep_hours', 'exercise_minutes', 'meditation_minutes', 'stress_level'].forEach(function (name) {
+    var slider = log_form.elements[name];
+    // an older log can be above the slider's normal range, so stretch the slider instead of cutting the value
+    if (Number(log[name]) > Number(slider.max)) slider.max = log[name];
+    slider.value = log[name];
+  });
   log_form.elements['notes'].value = log.notes || '';
-  stress_out.textContent = log.stress_level;
+  update_outputs();
   form_title.textContent = 'Edit log for ' + nice_date(log.log_date);
   save_btn.textContent = 'Update log';
   cancel_edit.hidden = false;
@@ -262,9 +352,26 @@ log_form.addEventListener('submit', function (event) {
 
 cancel_edit.addEventListener('click', reset_form);
 
-// keep the "5 out of 10" text in step with the slider
-log_form.elements['stress_level'].addEventListener('input', function () {
-  stress_out.textContent = this.value;
+// keep the numbers next to the sliders and the score preview in step with the sliders
+function update_outputs() {
+  var el = log_form.elements;
+  document.querySelector('#sleep_out').textContent = el['sleep_hours'].value;
+  document.querySelector('#exercise_out').textContent = el['exercise_minutes'].value;
+  document.querySelector('#meditation_out').textContent = el['meditation_minutes'].value;
+  stress_out.textContent = el['stress_level'].value;
+  // each slider fills up to its thumb, so it is easy to see how far along it is
+  ['sleep_hours', 'exercise_minutes', 'meditation_minutes', 'stress_level'].forEach(function (name) {
+    var s = el[name];
+    s.style.setProperty('--fill', ((s.value - s.min) / (s.max - s.min) * 100) + '%');
+  });
+  document.querySelector('#preview_ring').innerHTML = pw_ring(wellness_score({
+    sleep_hours: el['sleep_hours'].value, exercise_minutes: el['exercise_minutes'].value,
+    meditation_minutes: el['meditation_minutes'].value, stress_level: el['stress_level'].value
+  }), 96);
+}
+
+log_form.addEventListener('input', function (event) {
+  if (event.target.type === 'range') update_outputs();
 });
 
 /* ---------- edit and delete buttons ---------- */

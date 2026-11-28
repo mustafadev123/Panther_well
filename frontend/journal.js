@@ -67,7 +67,7 @@ function entry_card(e) {
   card.innerHTML = `
     <div class="log-head">
       <h3></h3>
-      <span class="mood mood-${e.mood}">${MOOD_LABELS[e.mood]}</span>
+      <span class="mood mood-${e.mood}">${pw_face(e.mood, 18)}${MOOD_LABELS[e.mood]}</span>
     </div>
     <p class="muted small">${nice_when(e.created_at)}${edited ? ' &middot; edited ' + nice_when(e.updated_at) : ''}</p>
     <p class="entry-body"></p>
@@ -226,6 +226,11 @@ function show_toast(message) {
     toast.classList.remove('show');
   }, 3000);
 }
+
+// put a face next to each mood word in the picker (pw_face is in script.js)
+entry_form.querySelectorAll('.mood-options input').forEach(function (input) {
+  input.nextElementSibling.insertAdjacentHTML('afterbegin', pw_face(input.value, 22));
+});
 
 // first draw when the page opens
 load_entries();

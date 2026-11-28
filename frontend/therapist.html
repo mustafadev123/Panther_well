@@ -41,6 +41,15 @@
       Students cannot find you yet. <a href="#profile_form">Fill in your profile</a> and add some weekly hours.
     </p>
 
+    <!-- today's confirmed sessions in time order, plus what is waiting -->
+    <section class="panel today-strip" aria-labelledby="today_title">
+      <div class="today-head">
+        <h2 id="today_title">Today</h2>
+        <div id="today_badges" class="today-badges"></div>
+      </div>
+      <div id="today_list" class="today-list" data-skeleton="1"></div>
+    </section>
+
     <section class="stats" aria-label="Your numbers">
       <div class="stat"><span class="stat-label">Requests waiting</span><span id="count_requests" class="stat-value">-</span></div>
       <div class="stat"><span class="stat-label">Upcoming sessions</span><span id="count_upcoming" class="stat-value">-</span></div>
@@ -56,29 +65,10 @@
           <h2 id="hours_title">Weekly hours</h2>
           <p class="muted small">Each time is a 50 minute session students can request.</p>
 
-          <form id="hours_form" class="hours-form">
-            <label class="field">
-              <span>Day</span>
-              <select name="day_of_week">
-                <option value="1">Monday</option>
-                <option value="2">Tuesday</option>
-                <option value="3">Wednesday</option>
-                <option value="4">Thursday</option>
-                <option value="5">Friday</option>
-                <option value="6">Saturday</option>
-                <option value="0">Sunday</option>
-              </select>
-            </label>
-            <label class="field">
-              <span>Start time</span>
-              <!-- filled with 7:00 AM to 8:00 PM by therapist.js -->
-              <select name="start_time"></select>
-            </label>
-            <button class="primary-btn" type="submit">Add time</button>
-          </form>
+          <p class="muted small">Click a time to offer it, click again to remove it.</p>
+          <div id="hours_grid" class="hours-grid" data-skeleton="1"></div>
+          <button id="hours_more" class="link-btn" type="button">Show early and late times</button>
           <p id="hours_error" class="error" role="alert"></p>
-
-          <div id="hours_list"></div>
         </section>
       </aside>
 
@@ -86,17 +76,17 @@
       <div>
         <section class="panel admin-section" aria-labelledby="support_title">
           <h2 id="support_title">Support requests assigned to you</h2>
-          <div id="support_list"></div>
+          <div id="support_list" data-skeleton="1"></div>
         </section>
 
         <section class="panel admin-section" aria-labelledby="requests_title">
           <h2 id="requests_title">Appointment requests</h2>
-          <div id="requests_list"></div>
+          <div id="requests_list" data-skeleton="1"></div>
         </section>
 
         <section class="panel admin-section" aria-labelledby="upcoming_title">
           <h2 id="upcoming_title">Upcoming sessions</h2>
-          <div id="upcoming_list"></div>
+          <div id="upcoming_list" data-skeleton="1"></div>
         </section>
 
         <details class="panel admin-section">
@@ -177,8 +167,11 @@
 
       <section class="ai-box" aria-labelledby="ai_title">
         <div class="log-head">
-          <h3 id="ai_title">AI summary</h3>
-          <button id="ai_button" class="toggle-btn" type="button">Make AI summary</button>
+          <h3 id="ai_title">AI summary <span class="ai-label">Made by AI</span></h3>
+          <div class="row-actions">
+            <button id="ai_copy" class="toggle-btn btn-icon" type="button" hidden>Copy</button>
+            <button id="ai_button" class="toggle-btn" type="button">Make AI summary</button>
+          </div>
         </div>
         <p id="ai_hint" class="muted small"></p>
         <div id="ai_summary" class="ai-summary"></div>

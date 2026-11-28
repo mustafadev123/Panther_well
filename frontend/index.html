@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<!-- landing page for PantherWell, the student wellness site for Georgia State -->
+<!-- student home: a personal dashboard of score, sessions, events and support -->
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>PantherWell | Wellness support for Georgia State students</title>
+  <title>Home | PantherWell</title>
 
   <!-- all the colors and layout live in this one stylesheet -->
   <link rel="stylesheet" href="styles.css">
@@ -33,59 +33,54 @@
     </button>
   </header>
 
-  <main>
-    <!-- hero: tell students what this is and send them to booking -->
-    <section class="hero">
-      <h1>Talk to someone who understands student life at Georgia State.</h1>
-      <p>
-        Browse counselors and therapists, filter by what you need help with,
-        and book a time that fits around your classes.
-      </p>
-      <div class="cta">
-        <a class="primary-btn" href="appointments.html">Find a therapist</a>
-        <a class="link" href="#how-it-works">See how it works</a>
+  <main class="dash">
+    <!-- greeting and the one thing to do today; home.js fills in the name and date -->
+    <section class="dash-hello">
+      <div>
+        <p id="dash_date" class="eyebrow"></p>
+        <h1><span id="dash_greeting">Welcome back</span>, <span data-user-name>Panther</span></h1>
+        <p class="muted">Here is how you are doing and what is coming up.</p>
       </div>
+      <a id="dash_checkin" class="primary-btn btn-icon" href="wellness.html">Check in for today</a>
     </section>
 
-    <!-- these steps really do happen in order, so numbers make sense here -->
-    <section id="how-it-works" class="steps">
-      <h2>How booking works</h2>
-      <ol>
-        <li><strong>Filter.</strong> Pick a topic, a language, or a session type.</li>
-        <li><strong>Compare.</strong> Read short profiles and check open times.</li>
-        <li><strong>Book.</strong> Choose a slot and confirm. You can cancel any time.</li>
-      </ol>
-    </section>
+    <!-- every card starts as a skeleton and is filled by home.js from the server -->
+    <div class="dash-grid">
+      <article class="dash-card dash-score" aria-labelledby="score_title">
+        <h2 id="score_title" class="dash-title">Wellness score</h2>
+        <div id="dash_score" class="dash-body" data-skeleton="1"></div>
+      </article>
 
-    <!-- everything a student can do, one card per page -->
-    <section class="features">
-      <h2>Your PantherWell</h2>
-      <div class="cards">
-        <article class="card">
-          <h3><a href="appointments.html">Therapists</a></h3>
-          <p>Filter verified GSU therapists, request a session, manage your bookings and rate past sessions.</p>
-        </article>
-        <article class="card">
-          <h3><a href="wellness.html">Wellness tracker</a></h3>
-          <p>Log sleep, exercise, meditation and stress, watch your score, and choose to share it with your therapist.</p>
-        </article>
-        <article class="card">
-          <h3><a href="journal.html">Private journal</a></h3>
-          <p>Write down how you are doing. Only you can ever read it.</p>
-        </article>
-        <article class="card">
-          <h3><a href="events.html">GSU events</a></h3>
-          <p>Meditation, workshops and support groups around campus. RSVP in one click.</p>
-        </article>
-        <article class="card">
-          <h3><a href="forum.html">Community forum</a></h3>
-          <p>Posts, comments, likes and reposts from other Panthers. Post anonymously if you like.</p>
-        </article>
-        <article class="card">
-          <h3><a href="support.html">Get support</a></h3>
-          <p>Ask GSU Wellness for help and a therapist will reach out to you.</p>
-        </article>
-      </div>
+      <article class="dash-card" aria-labelledby="streak_title">
+        <h2 id="streak_title" class="dash-title">Check-in streak</h2>
+        <div id="dash_streak" class="dash-body" data-skeleton="1"></div>
+      </article>
+
+      <article class="dash-card" aria-labelledby="appt_title">
+        <h2 id="appt_title" class="dash-title">Next session</h2>
+        <div id="dash_appt" class="dash-body" data-skeleton="1"></div>
+      </article>
+
+      <article class="dash-card" aria-labelledby="event_title">
+        <h2 id="event_title" class="dash-title">Next event</h2>
+        <div id="dash_event" class="dash-body" data-skeleton="1"></div>
+      </article>
+
+      <article class="dash-card" aria-labelledby="support_title">
+        <h2 id="support_title" class="dash-title">Support</h2>
+        <div id="dash_support" class="dash-body" data-skeleton="1"></div>
+      </article>
+
+      <article class="dash-card" aria-labelledby="journal_title">
+        <h2 id="journal_title" class="dash-title">Journal</h2>
+        <div id="dash_journal" class="dash-body" data-skeleton="1"></div>
+      </article>
+    </div>
+
+    <!-- shortcuts to every part of PantherWell -->
+    <section aria-labelledby="shortcuts_title">
+      <h2 id="shortcuts_title" class="section-title">Everything in PantherWell</h2>
+      <div id="shortcuts" class="shortcuts"></div>
     </section>
   </main>
 
@@ -95,5 +90,6 @@
 
   <!-- the script goes last so the button above already exists when it runs -->
   <script src="script.js"></script>
+  <script src="home.js"></script>
 </body>
 </html>

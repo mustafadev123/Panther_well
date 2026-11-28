@@ -5,6 +5,8 @@ CREATE DATABASE IF NOT EXISTS pantherwell;
 USE pantherwell;
 
 -- child tables first, a table cannot be dropped while another table points at it
+DROP TABLE IF EXISTS moderation_log;
+DROP TABLE IF EXISTS forum_reports;
 DROP TABLE IF EXISTS support_requests;
 DROP TABLE IF EXISTS session_notes;
 DROP TABLE IF EXISTS wellness_shares;
@@ -479,5 +481,67 @@ FROM (
 ) r
 JOIN users s ON s.username = r.student
 LEFT JOIN users t ON t.username = r.therapist;
+
+-- ==========================================================
+-- Forum moderation
+-- ==========================================================
+
+-- hidden posts are only shown to their author and admins; locked posts take no new comments;
+-- crisis_flag marks posts whose words suggest someone may be in danger, so admins look first
+ALTER TABLE forum_posts
+	ADD COLUMN is_hidden BOOLEAN NOT NULL DEFAULT FALSE,
+	ADD COLUMN hidden_reason ENUM('reports', 'admin'),
+	ADD COLUMN is_locked BOOLEAN NOT NULL DEFAULT FALSE,
+	ADD COLUMN crisis_flag BOOLEAN NOT NULL DEFAULT FALSE;
+
+ALTER TABLE forum_comments
+	ADD COLUMN is_hidden BOOLEAN NOT NULL DEFAULT FALSE,
+	ADD COLUMN hidden_reason ENUM('reports', 'admin'),
+	ADD COLUMN crisis_flag BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- a person reporting a post or a comment (exactly one of the two is set)
+CREATE TABLE forum_reports (
+	report_id   INT AUTO_INCREMENT PRIMARY KEY,
+	post_id     INT,
+	comment_id  INT,
+	reporter_id INT NOT NULL,
+	reason      ENUM('harassment', 'hate', 'self-harm', 'spam', 'misinformation', 'other') NOT NULL,
+	details     VARCHAR(500),
+	status      ENUM('open', 'dismissed', 'actioned') NOT NULL DEFAULT 'open',
+	created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+	reviewed_by INT,
+	reviewed_at DATETIME,
+	FOREIGN KEY (post_id)     REFERENCES forum_posts(post_id) ON DELETE CASCADE,
+	FOREIGN KEY (comment_id)  REFERENCES forum_comments(comment_id) ON DELETE CASCADE,
+	FOREIGN KEY (reporter_id) REFERENCES users(user_id) ON DELETE CASCADE,
+	FOREIGN KEY (reviewed_by) REFERENCES users(user_id) ON DELETE SET NULL,
+	-- one person can report the same post (or comment) only once; NULLs never clash, so each key only checks its own kind
+	UNIQUE KEY one_post_report (reporter_id, post_id),
+	UNIQUE KEY one_comment_report (reporter_id, comment_id),
+	CHECK ((post_id IS NULL) <> (comment_id IS NULL))
+);
+
+-- every moderation action, so admins can see who did what (admin_id is NULL for automatic actions)
+CREATE TABLE moderation_log (
+	log_id      INT AUTO_INCREMENT PRIMARY KEY,
+	admin_id    INT,
+	action      VARCHAR(40)  NOT NULL,
+	target_type ENUM('post', 'comment', 'user') NOT NULL,
+	target_id   INT NOT NULL,
+	note        VARCHAR(255),
+	created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+	FOREIGN KEY (admin_id) REFERENCES users(user_id) ON DELETE SET NULL
+);
+
+-- sample: two students reported the anonymous sleep post as spam, so it shows up in the admin queue
+INSERT INTO forum_reports (post_id, reporter_id, reason, details)
+SELECT p.post_id, u.user_id, r.reason, r.details
+FROM forum_posts p
+JOIN (
+	SELECT 'sramirez2' AS username, 'spam' AS reason, 'Same question was posted last week.' AS details
+	UNION ALL SELECT 'mjohnson9', 'other', NULL
+) r
+JOIN users u ON u.username = r.username
+WHERE p.title = 'Cannot sleep the night before exams';
 
 SELECT user_id, username, email, role, status FROM users;

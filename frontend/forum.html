@@ -102,7 +102,7 @@
     </form>
 
     <p id="post_count" class="muted" aria-live="polite"></p>
-    <div id="posts" class="post-list"></div>
+    <div id="posts" class="post-list" data-skeleton="3"></div>
   </main>
 
   <!-- used both for "Repost" and for "Edit post" -->
@@ -141,6 +141,49 @@
         <button id="dialog_save" class="primary-btn" type="submit">Save</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- report a post or comment -->
+  <dialog id="report_dialog" aria-labelledby="report_title">
+    <form id="report_form" novalidate>
+      <h2 id="report_title">Report this post</h2>
+      <p class="muted small">Reports go to GSU Wellness admins. The author is not told who reported it.</p>
+      <fieldset>
+        <legend>What is wrong?</legend>
+        <div class="report-reasons">
+          <label class="check"><input type="radio" name="reason" value="harassment"><span>Harassment or bullying</span></label>
+          <label class="check"><input type="radio" name="reason" value="hate"><span>Hate or discrimination</span></label>
+          <label class="check"><input type="radio" name="reason" value="self-harm"><span>Someone may be in danger</span></label>
+          <label class="check"><input type="radio" name="reason" value="spam"><span>Spam or advertising</span></label>
+          <label class="check"><input type="radio" name="reason" value="misinformation"><span>Harmful or false health advice</span></label>
+          <label class="check"><input type="radio" name="reason" value="other"><span>Something else</span></label>
+        </div>
+      </fieldset>
+      <label class="field">
+        <span>Anything else we should know? (optional)</span>
+        <textarea name="details" rows="2" maxlength="500"></textarea>
+      </label>
+      <p id="report_error" class="error" role="alert"></p>
+      <div class="dialog-actions">
+        <button id="report_cancel" class="toggle-btn" type="button">Cancel</button>
+        <button class="danger-btn" type="submit">Send report</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- shown when a post or comment contains words that suggest someone may be in danger -->
+  <dialog id="crisis_dialog" class="crisis-dialog" aria-labelledby="crisis_title">
+    <h2 id="crisis_title">You are not alone</h2>
+    <p id="crisis_intro"></p>
+    <ul class="crisis-list">
+      <li><strong>Call or text 988</strong> (Suicide and Crisis Lifeline), any time, free and confidential.</li>
+      <li><strong>Text HOME to 741741</strong> to reach the Crisis Text Line.</li>
+      <li><strong>Call 911</strong> if you or someone else is in immediate danger.</li>
+      <li><a href="/support.html">Send an urgent support request</a> and a GSU Wellness therapist will reach out.</li>
+    </ul>
+    <div class="dialog-actions">
+      <button id="crisis_close" class="primary-btn" type="button">Close</button>
+    </div>
   </dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>

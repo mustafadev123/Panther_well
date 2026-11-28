@@ -771,8 +771,32 @@ app.get("/api/therapists", requireLogin, function(req, res)
 				console.log("There was an error listing availability", err);
 				return res.status(500).json({ error: "Could not load therapists. Please try again." });
 			}
+			//every booked slot in the booking window, so each card can say when the therapist is next free
+			let first = addDays(todayString(), 1);
+			let last = addDays(todayString(), bookingDays);
+			let takenSql = `SELECT therapist_id, DATE_FORMAT(appt_date, '%Y-%m-%d') AS appt_date, TIME_FORMAT(start_time, '%H:%i') AS start_time
+				FROM appointments WHERE holds_slot = 1 AND appt_date BETWEEN ? AND ?`;
+			conn.query(takenSql, [first, last], function(err, taken)
+			{
+			if(err)
+			{
+				console.log("There was an error listing booked slots", err);
+				return res.status(500).json({ error: "Could not load therapists. Please try again." });
+			}
+			let takenKeys = taken.map(function(t) { return t.therapist_id + " " + t.appt_date + " " + t.start_time; });
 			res.json(therapists.map(function(t)
 			{
+				//the earliest open slot from tomorrow onwards, or null if the next two weeks are full
+				let nextAvailable = null;
+				let mine = hours.filter(function(h) { return h.therapist_id === t.user_id; });
+				for(let i = 1; i <= bookingDays && !nextAvailable; i++)
+				{
+					let date = addDays(todayString(), i);
+					let open = mine.filter(function(h) { return h.day_of_week === dayOfWeek(date) &&
+						!takenKeys.includes(t.user_id + " " + date + " " + h.start_time); })[0];
+					if(open)
+						nextAvailable = { date: date, time: open.start_time };
+				}
 				//availability ends up like { 1: ["10:00", "14:00"], 3: ["11:00"] }
 				let availability = {};
 				hours.filter(function(h) { return h.therapist_id === t.user_id; }).forEach(function(h)
@@ -792,9 +816,11 @@ app.get("/api/therapists", requireLogin, function(req, res)
 					accepting: Boolean(t.accepting_new),
 					rating: Number(t.rating),
 					reviews: t.reviews,
-					availability: availability
+					availability: availability,
+					next_available: nextAvailable
 				};
 			}));
+			});
 		});
 	});
 });
@@ -1408,12 +1434,81 @@ app.delete("/api/events/:id/rsvp", requireLogin, function(req, res)
 });
 
 /* ----------------------------------------------------------
-   Community forum
+   Community forum (with moderation)
    Anyone can read posts and comments. Logged in users can
-   post, comment, like and repost, and change or delete their
-   own. Admins can delete anything (moderation).
+   post, comment, like, repost and report, and change or delete
+   their own. Admins can hide, lock and delete anything, and
+   work through a queue of reported and crisis-flagged posts.
    ---------------------------------------------------------- */
 const forumCategories = ["General", "Stress", "Sleep", "Relationships", "Academics", "Wins"];
+const reportReasons = ["harassment", "hate", "self-harm", "spam", "misinformation", "other"];
+//this many open reports hides a post or comment until an admin looks at it
+const autoHideReports = 3;
+
+//words that suggest someone may be in danger: the post still goes up, the author is shown
+//crisis resources straight away, and the post goes to the top of the admin queue
+const crisisPatterns = [
+	/\b(kill|hurt|harm)(ing)?\s+my\s*self\b/i,
+	/\bsuicid(e|al)\b/i,
+	/\bend(ing)?\s+(it\s+all|my\s+life)\b/i,
+	/\b(want|wanna|going)\s+to\s+die\b/i,
+	/\bno\s+reason\s+to\s+(live|go\s+on)\b/i,
+	/\bself[-\s]?harm/i,
+	/\bcut(ting)?\s+myself\b/i,
+	/\bbetter\s+off\s+(dead|without\s+me)\b/i,
+	/\bdon'?t\s+want\s+to\s+(be\s+here|live)\b/i
+];
+
+//phrases that are never allowed (telling someone to hurt themselves); add more here as needed
+const blockedPatterns = [
+	/\bkys\b/i,
+	/\bkill\s+your\s*self\b/i,
+	/\bgo\s+(and\s+)?die\b/i,
+	/\byou\s+should\s+(just\s+)?die\b/i
+];
+
+//checks text before it is saved: { blocked: message } or { crisis: true/false }
+function checkForumText(text)
+{
+	if(blockedPatterns.some(function(p) { return p.test(text); }))
+		return { blocked: "That message breaks the community guidelines. Please be kind, everyone here is going through something." };
+	//lots of links in one message is almost always spam
+	if((text.match(/https?:\/\//gi) || []).length > 3)
+		return { blocked: "Too many links in one message. Please share at most 3." };
+	return { crisis: crisisPatterns.some(function(p) { return p.test(text); }) };
+}
+
+//slows down flooding: at most 5 new posts, reposts or comments per person per minute
+const recentActions = new Map();
+function tooFast(userId)
+{
+	let now = Date.now();
+	let times = (recentActions.get(userId) || []).filter(function(t) { return now - t < 60000; });
+	if(times.length >= 5)
+	{
+		recentActions.set(userId, times);
+		return true;
+	}
+	times.push(now);
+	recentActions.set(userId, times);
+	return false;
+}
+
+//small helper so the moderation code can use await instead of nested callbacks
+function q(sql, params)
+{
+	return new Promise(function(resolve, reject)
+	{
+		conn.query(sql, params || [], function(err, rows) { if(err) reject(err); else resolve(rows); });
+	});
+}
+
+//writes one line to the moderation log (adminId is null for automatic actions)
+function logModeration(adminId, action, targetType, targetId, note)
+{
+	return q("INSERT INTO moderation_log (admin_id, action, target_type, target_id, note) VALUES (?, ?, ?, ?, ?)",
+		[adminId, action, targetType, targetId, note ? String(note).slice(0, 255) : null]);
+}
 
 //the name shown on a post or comment
 //anonymous posts show "Anonymous" to everyone except the author and admins
@@ -1429,26 +1524,31 @@ function authorName(row, viewerId, viewerRole)
 	return "Anonymous";
 }
 
-//READ: every post, newest first, with counts and the original post for reposts
+//READ: every post the viewer may see, newest first, with counts and the original post for reposts
+//hidden posts are left out, except for their own author (who sees a "under review" note) and admins
 app.get("/api/forum/posts", function(req, res)
 {
 	let me = req.session.userId || 0;
+	let isAdmin = req.session.role === "admin";
 	let sql = `SELECT p.post_id, p.user_id, p.title, p.body, p.category, p.is_anonymous, p.repost_of, p.created_at, p.updated_at,
+			p.is_hidden, p.hidden_reason, p.is_locked, p.crisis_flag,
 			u.username, u.first_name, u.last_name, u.role,
 			(SELECT COUNT(*) FROM post_likes l WHERE l.post_id = p.post_id) AS like_count,
-			(SELECT COUNT(*) FROM forum_comments c WHERE c.post_id = p.post_id) AS comment_count,
-			(SELECT COUNT(*) FROM forum_posts r WHERE r.repost_of = p.post_id) AS repost_count,
+			(SELECT COUNT(*) FROM forum_comments c WHERE c.post_id = p.post_id AND c.is_hidden = 0) AS comment_count,
+			(SELECT COUNT(*) FROM forum_posts r WHERE r.repost_of = p.post_id AND r.is_hidden = 0) AS repost_count,
+			(SELECT COUNT(*) FROM forum_reports fr WHERE fr.post_id = p.post_id AND fr.status = 'open') AS open_reports,
 			EXISTS(SELECT 1 FROM post_likes l WHERE l.post_id = p.post_id AND l.user_id = ?) AS liked,
 			EXISTS(SELECT 1 FROM forum_posts r WHERE r.repost_of = p.post_id AND r.user_id = ?) AS reposted,
+			EXISTS(SELECT 1 FROM forum_reports fr WHERE fr.post_id = p.post_id AND fr.reporter_id = ?) AS reported,
 			o.user_id AS o_user_id, o.title AS o_title, o.body AS o_body, o.category AS o_category,
-			o.is_anonymous AS o_is_anonymous, o.created_at AS o_created_at,
+			o.is_anonymous AS o_is_anonymous, o.created_at AS o_created_at, o.is_hidden AS o_is_hidden,
 			ou.username AS o_username, ou.first_name AS o_first_name, ou.last_name AS o_last_name, ou.role AS o_role
 		FROM forum_posts p
 		JOIN users u ON u.user_id = p.user_id
 		LEFT JOIN forum_posts o ON o.post_id = p.repost_of
 		LEFT JOIN users ou ON ou.user_id = o.user_id
 		ORDER BY p.created_at DESC, p.post_id DESC`;
-	conn.query(sql, [me, me], function(err, rows)
+	conn.query(sql, [me, me, me], function(err, rows)
 	{
 		if(err)
 		{
@@ -1456,10 +1556,13 @@ app.get("/api/forum/posts", function(req, res)
 			return res.status(500).json({ error: "Could not load the forum. Please try again." });
 		}
 		let role = req.session.role;
+		let visible = rows.filter(function(r) { return !r.is_hidden || r.user_id === me || isAdmin; });
 		res.json({
 			loggedIn: Boolean(req.session.userId),
-			posts: rows.map(function(r)
+			isAdmin: isAdmin,
+			posts: visible.map(function(r)
 			{
+				let mine = r.user_id === me;
 				let post = {
 					post_id: r.post_id, title: r.title, body: r.body, category: r.category,
 					is_anonymous: Boolean(r.is_anonymous), created_at: r.created_at,
@@ -1467,18 +1570,28 @@ app.get("/api/forum/posts", function(req, res)
 					author: authorName(r, me, role),
 					author_role: r.is_anonymous ? null : r.role, //shows a "Therapist" badge
 					like_count: r.like_count, comment_count: r.comment_count, repost_count: r.repost_count,
-					liked: Boolean(r.liked), reposted: Boolean(r.reposted),
-					mine: r.user_id === me,
-					can_delete: r.user_id === me || role === "admin",
+					liked: Boolean(r.liked), reposted: Boolean(r.reposted), reported: Boolean(r.reported),
+					mine: mine,
+					can_delete: mine || isAdmin,
+					is_locked: Boolean(r.is_locked),
+					//only the author and admins learn that a post is hidden, and why
+					is_hidden: (mine || isAdmin) ? Boolean(r.is_hidden) : false,
+					hidden_reason: (mine || isAdmin) ? r.hidden_reason : null,
+					crisis: isAdmin ? Boolean(r.crisis_flag) : false,
+					open_reports: isAdmin ? r.open_reports : 0,
 					repost_of: null
 				};
 				if(r.repost_of)
-					post.repost_of = {
+				{
+					//a repost of a hidden post only shows a placeholder to other students
+					let originalHidden = r.o_is_hidden && !isAdmin && r.o_user_id !== me;
+					post.repost_of = originalHidden ? { post_id: r.repost_of, hidden: true } : {
 						post_id: r.repost_of, title: r.o_title, body: r.o_body, category: r.o_category, created_at: r.o_created_at,
 						author: authorName({ user_id: r.o_user_id, username: r.o_username, first_name: r.o_first_name,
 							last_name: r.o_last_name, is_anonymous: r.o_is_anonymous }, me, role),
 						author_role: r.o_is_anonymous ? null : r.o_role
 					};
+				}
 				return post;
 			})
 		});
@@ -1498,7 +1611,10 @@ function readForumText(body, needsTitle, maxLength)
 		return { error: "That is too long (at most " + maxLength + " characters)." };
 	if(needsTitle && !forumCategories.includes(body.category))
 		return { error: "Please pick a topic." };
-	return { title: title, body: text, category: body.category, anonymous: Boolean(body.is_anonymous) };
+	let check = checkForumText(title + " " + text);
+	if(check.blocked)
+		return { error: check.blocked };
+	return { title: title, body: text, category: body.category, anonymous: Boolean(body.is_anonymous), crisis: check.crisis };
 }
 
 //CREATE: a new post
@@ -1507,15 +1623,18 @@ app.post("/api/forum/posts", requireLogin, function(req, res)
 	let p = readForumText(req.body, true, 5000);
 	if(p.error)
 		return res.status(400).json({ error: p.error });
-	let sql = "INSERT INTO forum_posts (user_id, title, body, category, is_anonymous) VALUES (?, ?, ?, ?, ?)";
-	conn.query(sql, [req.session.userId, p.title, p.body, p.category, p.anonymous], function(err, result)
+	if(req.session.role !== "admin" && tooFast(req.session.userId))
+		return res.status(429).json({ error: "You are posting very quickly. Please wait a minute and try again." });
+	let sql = "INSERT INTO forum_posts (user_id, title, body, category, is_anonymous, crisis_flag) VALUES (?, ?, ?, ?, ?, ?)";
+	conn.query(sql, [req.session.userId, p.title, p.body, p.category, p.anonymous, p.crisis], function(err, result)
 	{
 		if(err)
 		{
 			console.log("There was an error adding a post", err);
 			return res.status(500).json({ error: "Could not post. Please try again." });
 		}
-		res.status(201).json({ post_id: result.insertId });
+		//crisis: true tells the page to show the 988 resources to the author right away
+		res.status(201).json({ post_id: result.insertId, crisis: p.crisis });
 	});
 });
 
@@ -1525,17 +1644,19 @@ app.post("/api/forum/posts/:id/repost", requireLogin, function(req, res)
 	let p = readForumText(req.body, false, 1000);
 	if(p.error)
 		return res.status(400).json({ error: p.error });
-	//reposting a repost shares the original instead
-	conn.query("SELECT post_id, repost_of FROM forum_posts WHERE post_id = ?", [req.params.id], function(err, rows)
+	//reposting a repost shares the original instead; hidden posts cannot be reposted
+	conn.query("SELECT post_id, repost_of, is_hidden FROM forum_posts WHERE post_id = ?", [req.params.id], function(err, rows)
 	{
-		if(err || rows.length === 0)
+		if(err || rows.length === 0 || rows[0].is_hidden)
 		{
 			if(err) console.log("There was an error finding a post to repost", err);
 			return res.status(err ? 500 : 404).json({ error: err ? "Could not repost. Please try again." : "That post was not found." });
 		}
+		if(req.session.role !== "admin" && tooFast(req.session.userId))
+			return res.status(429).json({ error: "You are posting very quickly. Please wait a minute and try again." });
 		let originalId = rows[0].repost_of || rows[0].post_id;
-		let sql = "INSERT INTO forum_posts (user_id, body, category, is_anonymous, repost_of) VALUES (?, ?, 'General', ?, ?)";
-		conn.query(sql, [req.session.userId, p.body, p.anonymous, originalId], function(err, result)
+		let sql = "INSERT INTO forum_posts (user_id, body, category, is_anonymous, repost_of, crisis_flag) VALUES (?, ?, 'General', ?, ?, ?)";
+		conn.query(sql, [req.session.userId, p.body, p.anonymous, originalId, p.crisis], function(err, result)
 		{
 			if(err)
 			{
@@ -1544,12 +1665,13 @@ app.post("/api/forum/posts/:id/repost", requireLogin, function(req, res)
 				console.log("There was an error reposting", err);
 				return res.status(500).json({ error: "Could not repost. Please try again." });
 			}
-			res.status(201).json({ post_id: result.insertId });
+			res.status(201).json({ post_id: result.insertId, crisis: p.crisis });
 		});
 	});
 });
 
 //UPDATE: change your own post (a repost only has its own short text)
+//a crisis flag, once set, stays until an admin has looked at it
 app.put("/api/forum/posts/:id", requireLogin, function(req, res)
 {
 	conn.query("SELECT repost_of FROM forum_posts WHERE post_id = ? AND user_id = ?", [req.params.id, req.session.userId], function(err, rows)
@@ -1566,11 +1688,11 @@ app.put("/api/forum/posts/:id", requireLogin, function(req, res)
 		if(p.error)
 			return res.status(400).json({ error: p.error });
 		let sql = isRepost
-			? "UPDATE forum_posts SET body = ?, is_anonymous = ? WHERE post_id = ? AND user_id = ?"
-			: "UPDATE forum_posts SET title = ?, body = ?, category = ?, is_anonymous = ? WHERE post_id = ? AND user_id = ?";
+			? "UPDATE forum_posts SET body = ?, is_anonymous = ?, crisis_flag = crisis_flag OR ? WHERE post_id = ? AND user_id = ?"
+			: "UPDATE forum_posts SET title = ?, body = ?, category = ?, is_anonymous = ?, crisis_flag = crisis_flag OR ? WHERE post_id = ? AND user_id = ?";
 		let values = isRepost
-			? [p.body, p.anonymous, req.params.id, req.session.userId]
-			: [p.title, p.body, p.category, p.anonymous, req.params.id, req.session.userId];
+			? [p.body, p.anonymous, p.crisis, req.params.id, req.session.userId]
+			: [p.title, p.body, p.category, p.anonymous, p.crisis, req.params.id, req.session.userId];
 		conn.query(sql, values, function(err)
 		{
 			if(err)
@@ -1578,33 +1700,44 @@ app.put("/api/forum/posts/:id", requireLogin, function(req, res)
 				console.log("There was an error updating a post", err);
 				return res.status(500).json({ error: "Could not update the post. Please try again." });
 			}
-			res.json({ updated: true });
+			res.json({ updated: true, crisis: p.crisis });
 		});
 	});
 });
 
-//DELETE: your own post, or any post if you are an admin (comments, likes and reposts go with it)
+//DELETE: your own post, or any post if you are an admin (comments, likes, reports and reposts go with it)
 app.delete("/api/forum/posts/:id", requireLogin, function(req, res)
 {
 	let isAdmin = req.session.role === "admin";
-	let sql = isAdmin ? "DELETE FROM forum_posts WHERE post_id = ?" : "DELETE FROM forum_posts WHERE post_id = ? AND user_id = ?";
-	conn.query(sql, isAdmin ? [req.params.id] : [req.params.id, req.session.userId], function(err, result)
+	conn.query("SELECT user_id, title, body FROM forum_posts WHERE post_id = ?", [req.params.id], function(err, rows)
 	{
 		if(err)
 		{
-			console.log("There was an error deleting a post", err);
+			console.log("There was an error finding a post", err);
 			return res.status(500).json({ error: "Could not delete the post. Please try again." });
 		}
-		if(result.affectedRows === 0)
+		if(rows.length === 0 || (!isAdmin && rows[0].user_id !== req.session.userId))
 			return res.status(404).json({ error: "That post was not found, or it is not yours." });
-		res.json({ deleted: true });
+		conn.query("DELETE FROM forum_posts WHERE post_id = ?", [req.params.id], function(err)
+		{
+			if(err)
+			{
+				console.log("There was an error deleting a post", err);
+				return res.status(500).json({ error: "Could not delete the post. Please try again." });
+			}
+			//an admin removing someone else's post goes in the moderation log
+			if(isAdmin && rows[0].user_id !== req.session.userId)
+				logModeration(req.session.userId, "delete", "post", Number(req.params.id), rows[0].title || rows[0].body)
+					.catch(function(e) { console.log("Could not write the moderation log", e); });
+			res.json({ deleted: true });
+		});
 	});
 });
 
-//like and unlike
+//like and unlike (not on hidden posts)
 app.post("/api/forum/posts/:id/like", requireLogin, function(req, res)
 {
-	let sql = "INSERT IGNORE INTO post_likes (post_id, user_id) SELECT post_id, ? FROM forum_posts WHERE post_id = ?";
+	let sql = "INSERT IGNORE INTO post_likes (post_id, user_id) SELECT post_id, ? FROM forum_posts WHERE post_id = ? AND is_hidden = 0";
 	conn.query(sql, [req.session.userId, req.params.id], function(err)
 	{
 		if(err)
@@ -1629,53 +1762,76 @@ app.delete("/api/forum/posts/:id/like", requireLogin, function(req, res)
 	});
 });
 
-//READ: the comments on one post, oldest first (anyone can read them)
+//READ: the comments on one post, oldest first (hidden ones only for their author and admins)
 app.get("/api/forum/posts/:id/comments", function(req, res)
 {
 	let me = req.session.userId || 0;
-	let sql = `SELECT c.comment_id, c.user_id, c.body, c.is_anonymous, c.created_at, c.updated_at,
-			u.username, u.first_name, u.last_name, u.role
+	let isAdmin = req.session.role === "admin";
+	let sql = `SELECT c.comment_id, c.user_id, c.body, c.is_anonymous, c.created_at, c.updated_at, c.is_hidden, c.hidden_reason, c.crisis_flag,
+			u.username, u.first_name, u.last_name, u.role,
+			EXISTS(SELECT 1 FROM forum_reports fr WHERE fr.comment_id = c.comment_id AND fr.reporter_id = ?) AS reported
 		FROM forum_comments c JOIN users u ON u.user_id = c.user_id
-		WHERE c.post_id = ? ORDER BY c.created_at, c.comment_id`;
-	conn.query(sql, [req.params.id], function(err, rows)
+		JOIN forum_posts p ON p.post_id = c.post_id
+		WHERE c.post_id = ? AND (p.is_hidden = 0 OR p.user_id = ? OR ?)
+		ORDER BY c.created_at, c.comment_id`;
+	conn.query(sql, [me, req.params.id, me, isAdmin], function(err, rows)
 	{
 		if(err)
 		{
 			console.log("There was an error loading comments", err);
 			return res.status(500).json({ error: "Could not load comments. Please try again." });
 		}
-		res.json(rows.map(function(c)
+		res.json(rows.filter(function(c) { return !c.is_hidden || c.user_id === me || isAdmin; }).map(function(c)
 		{
+			let mine = c.user_id === me;
 			return {
 				comment_id: c.comment_id, body: c.body, is_anonymous: Boolean(c.is_anonymous), created_at: c.created_at,
 				edited: c.updated_at - c.created_at > 60000,
 				author: authorName(c, me, req.session.role),
 				author_role: c.is_anonymous ? null : c.role,
-				mine: c.user_id === me,
-				can_delete: c.user_id === me || req.session.role === "admin"
+				mine: mine,
+				can_delete: mine || isAdmin,
+				reported: Boolean(c.reported),
+				is_hidden: (mine || isAdmin) ? Boolean(c.is_hidden) : false,
+				crisis: isAdmin ? Boolean(c.crisis_flag) : false
 			};
 		}));
 	});
 });
 
-//CREATE: comment on a post
+//CREATE: comment on a post (not on hidden or locked ones, except by an admin)
 app.post("/api/forum/posts/:id/comments", requireLogin, function(req, res)
 {
 	let text = String(req.body.body || "").trim();
 	if(!text || text.length > 2000)
 		return res.status(400).json({ error: "Comments need some text (at most 2000 characters)." });
-	let sql = `INSERT INTO forum_comments (post_id, user_id, body, is_anonymous)
-		SELECT post_id, ?, ?, ? FROM forum_posts WHERE post_id = ?`;
-	conn.query(sql, [req.session.userId, text, Boolean(req.body.is_anonymous), req.params.id], function(err, result)
+	let check = checkForumText(text);
+	if(check.blocked)
+		return res.status(400).json({ error: check.blocked });
+	let isAdmin = req.session.role === "admin";
+	conn.query("SELECT is_hidden, is_locked FROM forum_posts WHERE post_id = ?", [req.params.id], function(err, rows)
 	{
 		if(err)
 		{
-			console.log("There was an error adding a comment", err);
+			console.log("There was an error finding a post", err);
 			return res.status(500).json({ error: "Could not add your comment. Please try again." });
 		}
-		if(result.affectedRows === 0)
+		if(rows.length === 0 || (rows[0].is_hidden && !isAdmin))
 			return res.status(404).json({ error: "That post was not found." });
-		res.status(201).json({ comment_id: result.insertId });
+		if(rows[0].is_locked && !isAdmin)
+			return res.status(403).json({ error: "This conversation is locked, so no new comments can be added." });
+		if(!isAdmin && tooFast(req.session.userId))
+			return res.status(429).json({ error: "You are posting very quickly. Please wait a minute and try again." });
+		let sql = "INSERT INTO forum_comments (post_id, user_id, body, is_anonymous, crisis_flag) VALUES (?, ?, ?, ?, ?)";
+		conn.query(sql, [req.params.id, req.session.userId, text, Boolean(req.body.is_anonymous), check.crisis], function(err, result)
+		{
+			if(err)
+			{
+				console.log("There was an error adding a comment", err);
+				return res.status(500).json({ error: "Could not add your comment. Please try again." });
+			}
+			res.status(201).json({ comment_id: result.insertId, crisis: check.crisis });
+		});
 	});
 });
 
@@ -1685,8 +1841,11 @@ app.put("/api/forum/comments/:id", requireLogin, function(req, res)
 	let text = String(req.body.body || "").trim();
 	if(!text || text.length > 2000)
 		return res.status(400).json({ error: "Comments need some text (at most 2000 characters)." });
-	let sql = "UPDATE forum_comments SET body = ?, is_anonymous = ? WHERE comment_id = ? AND user_id = ?";
-	conn.query(sql, [text, Boolean(req.body.is_anonymous), req.params.id, req.session.userId], function(err, result)
+	let check = checkForumText(text);
+	if(check.blocked)
+		return res.status(400).json({ error: check.blocked });
+	let sql = "UPDATE forum_comments SET body = ?, is_anonymous = ?, crisis_flag = crisis_flag OR ? WHERE comment_id = ? AND user_id = ?";
+	conn.query(sql, [text, Boolean(req.body.is_anonymous), check.crisis, req.params.id, req.session.userId], function(err, result)
 	{
 		if(err)
 		{
@@ -1695,7 +1854,7 @@ app.put("/api/forum/comments/:id", requireLogin, function(req, res)
 		}
 		if(result.affectedRows === 0)
 			return res.status(404).json({ error: "That comment was not found, or it is not yours." });
-		res.json({ updated: true });
+		res.json({ updated: true, crisis: check.crisis });
 	});
 });
 
@@ -1703,17 +1862,244 @@ app.put("/api/forum/comments/:id", requireLogin, function(req, res)
 app.delete("/api/forum/comments/:id", requireLogin, function(req, res)
 {
 	let isAdmin = req.session.role === "admin";
-	let sql = isAdmin ? "DELETE FROM forum_comments WHERE comment_id = ?" : "DELETE FROM forum_comments WHERE comment_id = ? AND user_id = ?";
-	conn.query(sql, isAdmin ? [req.params.id] : [req.params.id, req.session.userId], function(err, result)
+	conn.query("SELECT user_id, body FROM forum_comments WHERE comment_id = ?", [req.params.id], function(err, rows)
 	{
 		if(err)
 		{
-			console.log("There was an error deleting a comment", err);
+			console.log("There was an error finding a comment", err);
 			return res.status(500).json({ error: "Could not delete the comment. Please try again." });
 		}
-		if(result.affectedRows === 0)
+		if(rows.length === 0 || (!isAdmin && rows[0].user_id !== req.session.userId))
 			return res.status(404).json({ error: "That comment was not found, or it is not yours." });
-		res.json({ deleted: true });
+		conn.query("DELETE FROM forum_comments WHERE comment_id = ?", [req.params.id], function(err)
+		{
+			if(err)
+			{
+				console.log("There was an error deleting a comment", err);
+				return res.status(500).json({ error: "Could not delete the comment. Please try again." });
+			}
+			if(isAdmin && rows[0].user_id !== req.session.userId)
+				logModeration(req.session.userId, "delete", "comment", Number(req.params.id), rows[0].body)
+					.catch(function(e) { console.log("Could not write the moderation log", e); });
+			res.json({ deleted: true });
+		});
+	});
+});
+
+//REPORT a post or a comment; enough open reports hide it until an admin reviews it
+async function reportContent(req, res, type)
+{
+	let reason = req.body.reason;
+	let details = String(req.body.details || "").trim();
+	if(!reportReasons.includes(reason))
+		return res.status(400).json({ error: "Please pick a reason for the report." });
+	if(details.length > 500)
+		return res.status(400).json({ error: "Details can be at most 500 characters." });
+	let table = type === "post" ? "forum_posts" : "forum_comments";
+	let idColumn = type === "post" ? "post_id" : "comment_id";
+	try
+	{
+		let rows = await q("SELECT user_id, is_hidden FROM " + table + " WHERE " + idColumn + " = ?", [req.params.id]);
+		if(rows.length === 0)
+			return res.status(404).json({ error: "That " + type + " was not found." });
+		if(rows[0].user_id === req.session.userId)
+			return res.status(400).json({ error: "You cannot report your own " + type + ". You can edit or delete it instead." });
+		await q("INSERT INTO forum_reports (" + idColumn + ", reporter_id, reason, details) VALUES (?, ?, ?, ?)",
+			[req.params.id, req.session.userId, reason, details || null]);
+		let count = (await q("SELECT COUNT(*) AS n FROM forum_reports WHERE " + idColumn + " = ? AND status = 'open'", [req.params.id]))[0].n;
+		let hidden = Boolean(rows[0].is_hidden);
+		if(!hidden && count >= autoHideReports)
+		{
+			await q("UPDATE " + table + " SET is_hidden = 1, hidden_reason = 'reports' WHERE " + idColumn + " = ?", [req.params.id]);
+			await logModeration(null, "auto-hide", type, Number(req.params.id), count + " reports");
+			hidden = true;
+		}
+		res.status(201).json({ reported: true, hidden: hidden });
+	}
+	catch(err)
+	{
+		if(err.code === "ER_DUP_ENTRY")
+			return res.status(409).json({ error: "You already reported this. An admin will review it." });
+		console.log("There was an error saving a report", err);
+		res.status(500).json({ error: "Could not send your report. Please try again." });
+	}
+}
+
+app.post("/api/forum/posts/:id/report", requireLogin, function(req, res) { reportContent(req, res, "post"); });
+app.post("/api/forum/comments/:id/report", requireLogin, function(req, res) { reportContent(req, res, "comment"); });
+
+//ADMIN: numbers for the overview charts (the last 8 weeks, weeks start on Monday)
+app.get("/api/admin/stats", requireRole("admin"), async function(req, res)
+{
+	try
+	{
+		//the Monday of each of the last 8 weeks, oldest first
+		let today = new Date(todayString() + "T00:00:00Z");
+		let monday = addDays(todayString(), -((today.getUTCDay() + 6) % 7));
+		let weeks = [];
+		for(let i = 7; i >= 0; i--)
+			weeks.push({ start: addDays(monday, -7 * i), signups: 0, bookings: 0 });
+		let first = weeks[0].start;
+		let weekOf = function(dateString)
+		{
+			for(let i = weeks.length - 1; i >= 0; i--)
+				if(dateString >= weeks[i].start) return weeks[i];
+			return null;
+		};
+		let signups = await q("SELECT DATE_FORMAT(created_at, '%Y-%m-%d') AS d FROM users WHERE created_at >= ?", [first]);
+		signups.forEach(function(r) { let w = weekOf(r.d); if(w) w.signups++; });
+		let bookings = await q("SELECT DATE_FORMAT(created_at, '%Y-%m-%d') AS d FROM appointments WHERE created_at >= ?", [first]);
+		bookings.forEach(function(r) { let w = weekOf(r.d); if(w) w.bookings++; });
+		let urgency = await q("SELECT urgency, COUNT(*) AS n FROM support_requests WHERE status <> 'resolved' GROUP BY urgency");
+		let totals = (await q(`SELECT
+				(SELECT COUNT(*) FROM appointments WHERE status = 'confirmed' AND appt_date >= CURDATE()) AS upcoming_sessions,
+				(SELECT COUNT(*) FROM appointments WHERE status = 'requested' AND appt_date >= CURDATE()) AS waiting_requests,
+				(SELECT COUNT(*) FROM events WHERE IFNULL(ends_at, starts_at) >= NOW()) AS upcoming_events,
+				(SELECT COUNT(*) FROM forum_posts WHERE created_at >= NOW() - INTERVAL 7 DAY) AS posts_this_week`))[0];
+		res.json({
+			weeks: weeks,
+			support_by_urgency: ["urgent", "high", "medium", "low"].map(function(u)
+			{
+				let row = urgency.filter(function(r) { return r.urgency === u; })[0];
+				return { urgency: u, count: row ? row.n : 0 };
+			}),
+			totals: totals
+		});
+	}
+	catch(err)
+	{
+		console.log("There was an error loading admin stats", err);
+		res.status(500).json({ error: "Could not load the overview numbers." });
+	}
+});
+
+//ADMIN: the moderation queue = anything reported, crisis-flagged or hidden, most pressing first
+app.get("/api/admin/moderation", requireRole("admin"), async function(req, res)
+{
+	try
+	{
+		let posts = await q(`SELECT 'post' AS type, p.post_id AS id, p.post_id, p.title, p.body, p.is_hidden, p.hidden_reason,
+				p.is_locked, p.crisis_flag, p.is_anonymous, p.created_at, p.repost_of,
+				u.user_id AS author_id, u.username, u.first_name, u.last_name, u.role AS author_role, u.status AS author_status,
+				(SELECT COUNT(*) FROM forum_reports r WHERE r.post_id = p.post_id AND r.status = 'open') AS open_reports
+			FROM forum_posts p JOIN users u ON u.user_id = p.user_id
+			WHERE p.crisis_flag = 1 OR p.is_hidden = 1 OR EXISTS(SELECT 1 FROM forum_reports r WHERE r.post_id = p.post_id AND r.status = 'open')`);
+		let comments = await q(`SELECT 'comment' AS type, c.comment_id AS id, c.post_id, p.title, c.body, c.is_hidden, c.hidden_reason,
+				0 AS is_locked, c.crisis_flag, c.is_anonymous, c.created_at, NULL AS repost_of,
+				u.user_id AS author_id, u.username, u.first_name, u.last_name, u.role AS author_role, u.status AS author_status,
+				(SELECT COUNT(*) FROM forum_reports r WHERE r.comment_id = c.comment_id AND r.status = 'open') AS open_reports
+			FROM forum_comments c JOIN users u ON u.user_id = c.user_id JOIN forum_posts p ON p.post_id = c.post_id
+			WHERE c.crisis_flag = 1 OR c.is_hidden = 1 OR EXISTS(SELECT 1 FROM forum_reports r WHERE r.comment_id = c.comment_id AND r.status = 'open')`);
+		let reports = await q(`SELECT r.post_id, r.comment_id, r.reason, r.details, r.created_at,
+				CONCAT(IFNULL(u.first_name, u.username), ' ', IFNULL(u.last_name, '')) AS reporter
+			FROM forum_reports r JOIN users u ON u.user_id = r.reporter_id WHERE r.status = 'open' ORDER BY r.created_at`);
+		let items = posts.concat(comments).map(function(it)
+		{
+			it.author = ((it.first_name || it.username) + " " + (it.last_name || "")).trim();
+			it.is_hidden = Boolean(it.is_hidden);
+			it.is_locked = Boolean(it.is_locked);
+			it.crisis = Boolean(it.crisis_flag);
+			it.is_anonymous = Boolean(it.is_anonymous);
+			it.reports = reports.filter(function(r) { return it.type === "post" ? r.post_id === it.id : r.comment_id === it.id; });
+			delete it.first_name; delete it.last_name; delete it.crisis_flag;
+			return it;
+		});
+		//crisis first, then the most reported, then the newest
+		items.sort(function(a, b) { return (b.crisis - a.crisis) || (b.open_reports - a.open_reports) || (new Date(b.created_at) - new Date(a.created_at)); });
+		res.json({
+			items: items,
+			counts: {
+				crisis: items.filter(function(i) { return i.crisis; }).length,
+				reported: items.filter(function(i) { return i.open_reports > 0; }).length,
+				hidden: items.filter(function(i) { return i.is_hidden; }).length
+			}
+		});
+	}
+	catch(err)
+	{
+		console.log("There was an error loading the moderation queue", err);
+		res.status(500).json({ error: "Could not load the moderation queue." });
+	}
+});
+
+//ADMIN: act on one post or comment
+//  hide / unhide       take it off the forum, or put it back
+//  lock / unlock       stop or allow new comments (posts only)
+//  dismiss             the reports were wrong: close them, clear the crisis flag, and un-hide if reports hid it
+//  disable_author      block the author's account (not other admins)
+app.put("/api/admin/moderation/:type/:id", requireRole("admin"), async function(req, res)
+{
+	let type = req.params.type;
+	let action = req.body.action;
+	let note = String(req.body.note || "").trim();
+	if(type !== "post" && type !== "comment")
+		return res.status(400).json({ error: "Type must be post or comment." });
+	if(!["hide", "unhide", "lock", "unlock", "dismiss", "disable_author"].includes(action))
+		return res.status(400).json({ error: "Unknown moderation action." });
+	if((action === "lock" || action === "unlock") && type !== "post")
+		return res.status(400).json({ error: "Only posts can be locked." });
+	let table = type === "post" ? "forum_posts" : "forum_comments";
+	let idColumn = type === "post" ? "post_id" : "comment_id";
+	let admin = req.session.userId;
+	try
+	{
+		let rows = await q("SELECT t.user_id, t.hidden_reason, u.role FROM " + table + " t JOIN users u ON u.user_id = t.user_id WHERE t." + idColumn + " = ?", [req.params.id]);
+		if(rows.length === 0)
+			return res.status(404).json({ error: "That " + type + " was not found." });
+		let closeReports = function(status)
+		{
+			return q("UPDATE forum_reports SET status = ?, reviewed_by = ?, reviewed_at = NOW() WHERE " + idColumn + " = ? AND status = 'open'",
+				[status, admin, req.params.id]);
+		};
+		if(action === "hide")
+		{
+			await q("UPDATE " + table + " SET is_hidden = 1, hidden_reason = 'admin' WHERE " + idColumn + " = ?", [req.params.id]);
+			await closeReports("actioned");
+		}
+		if(action === "unhide")
+			await q("UPDATE " + table + " SET is_hidden = 0, hidden_reason = NULL WHERE " + idColumn + " = ?", [req.params.id]);
+		if(action === "lock" || action === "unlock")
+			await q("UPDATE forum_posts SET is_locked = ? WHERE post_id = ?", [action === "lock", req.params.id]);
+		if(action === "dismiss")
+		{
+			await closeReports("dismissed");
+			await q("UPDATE " + table + " SET crisis_flag = 0" + (rows[0].hidden_reason === "reports" ? ", is_hidden = 0, hidden_reason = NULL" : "") +
+				" WHERE " + idColumn + " = ?", [req.params.id]);
+		}
+		if(action === "disable_author")
+		{
+			if(rows[0].role === "admin")
+				return res.status(400).json({ error: "Admin accounts cannot be disabled from here." });
+			await q("UPDATE users SET status = 'disabled' WHERE user_id = ?", [rows[0].user_id]);
+			await closeReports("actioned");
+			await logModeration(admin, "disable_author", "user", rows[0].user_id, "from " + type + " " + req.params.id + (note ? ": " + note : ""));
+		}
+		else
+			await logModeration(admin, action, type, Number(req.params.id), note);
+		res.json({ done: true });
+	}
+	catch(err)
+	{
+		console.log("There was an error moderating", err);
+		res.status(500).json({ error: "Could not apply that action. Please try again." });
+	}
+});
+
+//ADMIN: the last 100 moderation actions
+app.get("/api/admin/moderation/log", requireRole("admin"), function(req, res)
+{
+	let sql = `SELECT l.log_id, l.action, l.target_type, l.target_id, l.note, l.created_at,
+			IFNULL(CONCAT(u.first_name, ' ', u.last_name), 'Automatic') AS admin_name
+		FROM moderation_log l LEFT JOIN users u ON u.user_id = l.admin_id
+		ORDER BY l.created_at DESC, l.log_id DESC LIMIT 100`;
+	conn.query(sql, function(err, rows)
+	{
+		if(err)
+		{
+			console.log("There was an error loading the moderation log", err);
+			return res.status(500).json({ error: "Could not load the log." });
+		}
+		res.json(rows);
 	});
 });
 

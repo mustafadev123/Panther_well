@@ -117,8 +117,26 @@
       </label>
     </form>
 
-    <p id="event_count" class="muted" aria-live="polite"></p>
-    <div id="events" class="event-list"></div>
+    <div class="layout events-layout">
+      <!-- month calendar: dots mark days with events, click a day to see just that day -->
+      <aside class="sidebar">
+        <section class="panel cal-panel" aria-labelledby="cal_title">
+          <div class="cal-head">
+            <button id="cal_prev" class="icon-btn" type="button" aria-label="Previous month">&#8249;</button>
+            <h2 id="cal_title"></h2>
+            <button id="cal_next" class="icon-btn" type="button" aria-label="Next month">&#8250;</button>
+          </div>
+          <div id="calendar" class="calendar"></div>
+          <p class="cal-key muted small"><span class="cal-dot"></span> event <span class="cal-dot going"></span> you are going</p>
+        </section>
+      </aside>
+
+      <section aria-label="Event list">
+        <p id="event_count" class="muted" aria-live="polite"></p>
+        <p id="day_note" class="day-note" hidden></p>
+        <div id="events" class="event-list" data-skeleton="3"></div>
+      </section>
+    </div>
   </main>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>

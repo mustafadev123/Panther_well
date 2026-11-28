@@ -22,8 +22,6 @@ var FORMAT_LABELS = { 'video': 'Video call', 'in-person': 'In person' };
 var STATUS_LABELS = { requested: 'Requested', confirmed: 'Confirmed', rejected: 'Declined', cancelled: 'Cancelled' };
 
 // ---------- grab the page elements once ----------
-var hours_form = document.querySelector('#hours_form');
-var hours_list = document.querySelector('#hours_list');
 var hours_error = document.querySelector('#hours_error');
 var requests_list = document.querySelector('#requests_list');
 var upcoming_list = document.querySelector('#upcoming_list');
@@ -76,38 +74,39 @@ function nice_date(iso) {
   return new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 }
 
-/* ---------- weekly hours ---------- */
+/* ---------- weekly hours grid ---------- */
+// one cell per day and half hour; click a cell to offer that time (POST) or stop offering it (DELETE)
 
-// fills the start time dropdown with every half hour from 7:00 AM to 8:00 PM
-function fill_times() {
-  var select = hours_form.elements['start_time'];
-  for (var minutes = 7 * 60; minutes <= 20 * 60; minutes += 30) {
-    var value = String(Math.floor(minutes / 60)).padStart(2, '0') + ':' + String(minutes % 60).padStart(2, '0');
-    var option = document.createElement('option');
-    option.value = value;
-    option.textContent = nice_time(value);
-    if (value === '10:00') option.selected = true;
-    select.appendChild(option);
-  }
+var show_all_times = false;
+
+function grid_times() {
+  var times = [];
+  var from = show_all_times ? 7 * 60 : 8 * 60, to = show_all_times ? 20 * 60 : 18 * 60 + 30;
+  for (var m = from; m <= to; m += 30) times.push(String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'));
+  return times;
 }
 
-// the list of hours, grouped by day, each with a remove button
 function render_hours() {
   document.querySelector('#count_hours').textContent = hours.length;
-  if (hours.length === 0) {
-    hours_list.innerHTML = '<p class="muted">No hours yet. Students cannot book you until you add some.</p>';
-    return;
-  }
-  hours_list.innerHTML = DAY_ORDER.map(function (day) {
-    var times = hours.filter(function (h) { return h.day_of_week === day; });
-    if (times.length === 0) return '';
-    return '<div class="hours-day"><strong>' + DAY_NAMES[day] + '</strong><div class="slots">' +
-      times.map(function (h) {
-        return '<span class="hour-chip">' + nice_time(h.start_time) +
-               '<button type="button" data-remove-hour="' + h.availability_id + '" aria-label="Remove ' +
-               DAY_NAMES[day] + ' ' + nice_time(h.start_time) + '">&times;</button></span>';
-      }).join('') + '</div></div>';
+  var offered = {};
+  hours.forEach(function (h) { offered[h.day_of_week + ' ' + h.start_time] = h.availability_id; });
+  // keep early or late hours visible if any are already offered
+  if (!show_all_times && hours.some(function (h) { return h.start_time < '08:00' || h.start_time > '18:30'; })) show_all_times = true;
+  document.querySelector('#hours_more').textContent = show_all_times ? 'Show 8 AM to 6:30 PM only' : 'Show early and late times';
+
+  var head = '<tr><th scope="col"><span class="visually-hidden">Time</span></th>' +
+    DAY_ORDER.map(function (d) { return '<th scope="col" abbr="' + DAY_NAMES[d] + '">' + DAY_NAMES[d].slice(0, 2) + '</th>'; }).join('') + '</tr>';
+  var body = grid_times().map(function (t) {
+    var on_hour = t.slice(3) === '00';
+    return '<tr class="' + (on_hour ? 'on-hour' : '') + '"><th scope="row">' + (on_hour ? nice_time(t).replace(':00', '') : '') + '</th>' +
+      DAY_ORDER.map(function (d) {
+        var id = offered[d + ' ' + t];
+        return '<td><button type="button" class="hour-cell' + (id ? ' on' : '') + '" data-day="' + d + '" data-time="' + t + '"' +
+          (id ? ' data-id="' + id + '"' : '') + ' aria-pressed="' + Boolean(id) + '" aria-label="' + DAY_NAMES[d] + ' ' + nice_time(t) +
+          (id ? ', offered' : ', not offered') + '"></button></td>';
+      }).join('') + '</tr>';
   }).join('');
+  document.querySelector('#hours_grid').innerHTML = '<table class="hours-table"><thead>' + head + '</thead><tbody>' + body + '</tbody></table>';
 }
 
 function load_hours() {
@@ -116,26 +115,83 @@ function load_hours() {
     .catch(function (err) { hours_error.textContent = err.message; });
 }
 
-// CREATE: add a weekly time
-hours_form.addEventListener('submit', function (event) {
-  event.preventDefault();
+// CREATE or DELETE one weekly time by clicking its cell
+document.querySelector('#hours_grid').addEventListener('click', function (event) {
+  var cell = event.target.closest('.hour-cell');
+  if (!cell || cell.disabled) return;
   hours_error.textContent = '';
-  api('POST', '/api/therapist/availability', {
-    day_of_week: hours_form.elements['day_of_week'].value,
-    start_time: hours_form.elements['start_time'].value
-  })
-    .then(function () { show_toast('Time added'); return load_hours(); })
-    .catch(function (err) { hours_error.textContent = err.message; });
+  var day = Number(cell.getAttribute('data-day')), time = cell.getAttribute('data-time');
+  var label = DAY_NAMES[day] + ' ' + nice_time(time);
+  cell.disabled = true;
+  var request = cell.hasAttribute('data-id')
+    ? api('DELETE', '/api/therapist/availability/' + cell.getAttribute('data-id')).then(function () { show_toast('Removed ' + label); })
+    : api('POST', '/api/therapist/availability', { day_of_week: day, start_time: time }).then(function () { show_toast('Added ' + label); });
+  request.then(load_hours).catch(function (err) { hours_error.textContent = err.message; cell.disabled = false; });
 });
 
-// DELETE: remove a weekly time
-hours_list.addEventListener('click', function (event) {
-  var button = event.target.closest('[data-remove-hour]');
-  if (!button) return;
-  api('DELETE', '/api/therapist/availability/' + button.getAttribute('data-remove-hour'))
-    .then(function () { show_toast('Time removed'); return load_hours(); })
-    .catch(function (err) { show_toast(err.message); });
+document.querySelector('#hours_more').addEventListener('click', function () {
+  show_all_times = !show_all_times;
+  render_hours();
 });
+
+/* ---------- today strip ---------- */
+
+function today_iso() {
+  var d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
+function render_today() {
+  var today = today_iso();
+  var list = bookings.filter(function (b) { return b.status === 'confirmed' && b.appt_date === today; })
+    .sort(function (a, b) { return a.start_time < b.start_time ? -1 : 1; });
+  var now = new Date();
+  var now_hm = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+  var waiting = bookings.filter(function (b) { return b.status === 'requested' && !b.is_past; }).length;
+  var open_support = support_requests.filter(function (s) { return s.status === 'assigned'; }).length;
+  document.querySelector('#today_badges').innerHTML =
+    '<a class="chip' + (waiting ? ' chip-alert' : '') + '" href="#requests_title">' + waiting + (waiting === 1 ? ' request' : ' requests') + ' waiting</a>' +
+    '<a class="chip' + (open_support ? ' chip-alert' : '') + '" href="#support_title">' + open_support + ' support ' + (open_support === 1 ? 'request' : 'requests') + ' open</a>';
+  document.querySelector('#today_list').innerHTML = list.map(function (b) {
+    // a session runs 50 minutes; past ones fade, the current one is marked "Now"
+    var end_m = Number(b.start_time.slice(0, 2)) * 60 + Number(b.start_time.slice(3)) + 50;
+    var end = String(Math.floor(end_m / 60)).padStart(2, '0') + ':' + String(end_m % 60).padStart(2, '0');
+    var state = now_hm >= end ? 'done' : now_hm >= b.start_time ? 'now' : 'next';
+    return '<div class="today-item today-' + state + '"><span class="today-time">' + nice_time(b.start_time) + '</span>' +
+      '<span><strong>' + esc(b.student_name) + '</strong>' + (state === 'now' ? ' <span class="status status-confirmed">Now</span>' : '') +
+      '<br><span class="muted small">' + FORMAT_LABELS[b.format] + ' &middot; 50 min</span></span>' +
+      '<button class="toggle-btn" type="button" data-notes="' + b.appointment_id + '">' + (b.has_notes ? 'Notes &#10003;' : 'Notes') + '</button></div>';
+  }).join('') || '<p class="muted">' + pw_icon('events', 18) + ' No sessions today.</p>';
+}
+
+/* ---------- a quick look at each student ---------- */
+// for students who share their wellness data: their average score over their last 7 check-ins
+
+var student_scores = {};
+
+function load_student_scores() {
+  var ids = [];
+  bookings.forEach(function (b) { if (b.wellness_shared && ids.indexOf(b.student_id) === -1) ids.push(b.student_id); });
+  return Promise.all(ids.map(function (id) {
+    return api('GET', '/api/therapist/students/' + id + '/wellness')
+      .then(function (data) {
+        var recent = data.logs.slice(0, 7);
+        student_scores[id] = recent.length ? Math.round(recent.reduce(function (s, l) { return s + pw_score(l); }, 0) / recent.length) : null;
+      })
+      .catch(function () { student_scores[id] = undefined; });
+  })).then(render_bookings);
+}
+
+function student_glance(b) {
+  var past = bookings.filter(function (x) { return x.student_id === b.student_id && x.status === 'confirmed' && x.is_past; }).length;
+  var html = '<span class="glance">' + pw_icon('therapists', 14) + ' ' + (past === 0 ? 'First session with you' : past + ' past ' + (past === 1 ? 'session' : 'sessions') + ' with you');
+  if (b.wellness_shared && student_scores[b.student_id] !== undefined) {
+    var score = student_scores[b.student_id];
+    html += ' &middot; ' + (score === null ? 'shares wellness data, no check-ins yet'
+      : 'wellness ' + pw_ring(score, 34, ' ') + ' ' + pw_band(score).label + ' over the last 7 check-ins');
+  }
+  return html + '</span>';
+}
 
 /* ---------- bookings ---------- */
 
@@ -149,6 +205,7 @@ function booking_html(b, buttons) {
         <span class="muted">${nice_date(b.appt_date)} at ${nice_time(b.start_time)} &middot; ${FORMAT_LABELS[b.format]}
           &middot; ${esc(b.student_email)}</span>
         ${b.student_note ? '<p class="appt-note">&ldquo;' + esc(b.student_note) + '&rdquo;</p>' : ''}
+        ${!b.is_past && (b.status === 'requested' || b.status === 'confirmed') ? student_glance(b) : ''}
       </div>
       ${buttons ? '<div class="row-actions">' + buttons + '</div>' : ''}
     </div>`;
@@ -185,7 +242,7 @@ function render_bookings() {
 
 function load_bookings() {
   return api('GET', '/api/therapist/appointments')
-    .then(function (data) { bookings = data; render_bookings(); })
+    .then(function (data) { bookings = data; render_bookings(); render_today(); return load_student_scores(); })
     .catch(function (err) { requests_list.innerHTML = '<p class="error">' + esc(err.message) + '</p>'; });
 }
 
@@ -238,7 +295,25 @@ function show_summary(data) {
     else ai_hint.textContent = "Sends your saved notes (not the student's name) to OpenAI and shows a short summary.";
   }
   ai_button.textContent = data.ai_summary ? 'Make a new summary' : 'Make AI summary';
+  document.querySelector('#ai_copy').hidden = !data.ai_summary;
 }
+
+// copies the summary so it can be pasted into a record system; falls back to selecting the text
+document.querySelector('#ai_copy').insertAdjacentHTML('afterbegin', pw_icon('copy', 16));
+document.querySelector('#ai_copy').addEventListener('click', function () {
+  var text = ai_summary.textContent;
+  var select_it = function () {
+    var range = document.createRange();
+    range.selectNodeContents(ai_summary);
+    var sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    show_toast('Summary selected, press Ctrl+C to copy');
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText)
+    navigator.clipboard.writeText(text).then(function () { show_toast('Summary copied'); }, select_it);
+  else select_it();
+});
 
 // READ the notes for one appointment
 function open_notes(id) {
@@ -292,6 +367,11 @@ ai_button.addEventListener('click', function () {
 });
 
 document.querySelector('#notes_close').addEventListener('click', function () { notes_dialog.close(); });
+
+document.querySelector('#today_list').addEventListener('click', function (event) {
+  var b = event.target.closest('[data-notes]');
+  if (b) open_notes(Number(b.getAttribute('data-notes')));
+});
 
 /* ---------- wellness data a student shared ---------- */
 
@@ -358,7 +438,7 @@ function render_support() {
 
 function load_support() {
   return api('GET', '/api/therapist/support')
-    .then(function (data) { support_requests = data; render_support(); })
+    .then(function (data) { support_requests = data; render_support(); render_today(); })
     .catch(function (err) { support_list.innerHTML = '<p class="error">' + esc(err.message) + '</p>'; });
 }
 
@@ -446,7 +526,6 @@ function show_toast(message) {
 }
 
 // first draw when the page opens
-fill_times();
 load_hours();
 load_bookings();
 load_profile();

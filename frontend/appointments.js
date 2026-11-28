@@ -158,15 +158,38 @@ function initials(name) {
   return parts[0].charAt(0) + parts[parts.length - 1].charAt(0);
 }
 
+// the same name always gets the same avatar colour (one of six)
+function avatar_class(name) {
+  var sum = 0;
+  for (var i = 0; i < name.length; i++) sum += name.charCodeAt(i);
+  return 'av-' + (sum % 6);
+}
+
+// five stars, gold filled up to the rating (4.5 fills four and a half); the number is written next to them too
+function stars_html(rating) {
+  return '<span class="stars" role="img" aria-label="' + rating.toFixed(1) + ' out of 5 stars">' +
+    '<span class="stars-base" aria-hidden="true">★★★★★</span>' +
+    '<span class="stars-fill" aria-hidden="true" style="width:' + (rating / 5 * 100) + '%">★★★★★</span></span>';
+}
+
+// "Tue, Dec 1 at 2:00 PM"
+function next_text(slot) {
+  return new Date(slot.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) +
+    ' at ' + nice_time(slot.time);
+}
+
 // builds the html for one card
 function card_html(t) {
   var tags = t.specialties.map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('');
   var days = Object.keys(t.availability).map(function (d) { return DAY_NAMES[d]; }).join(', ') || 'No hours set yet';
   var formats = t.formats.map(function (f) { return FORMAT_LABELS[f]; }).join(' or ');
   var rating = t.reviews
-    ? '<span class="rating">' + t.rating.toFixed(1) + ' out of 5</span> <span class="muted">from ' + t.reviews +
+    ? stars_html(t.rating) + ' <span class="rating">' + t.rating.toFixed(1) + '</span> <span class="muted">from ' + t.reviews +
       (t.reviews === 1 ? ' review' : ' reviews') + '</span>'
     : '<span class="muted">No reviews yet</span>';
+  var next = !t.accepting ? ''
+    : t.next_available ? '<span class="chip chip-next">' + pw_icon('clock', 14) + 'Next available: ' + next_text(t.next_available) + '</span>'
+    : '<span class="chip">Fully booked for the next two weeks</span>';
 
   // therapists with a full caseload get a note instead of a booking button
   var action = t.accepting
@@ -175,11 +198,12 @@ function card_html(t) {
 
   return `
     <article class="therapist">
-      <div class="avatar" aria-hidden="true">${esc(initials(t.name))}</div>
+      <div class="avatar ${avatar_class(t.name)}" aria-hidden="true">${esc(initials(t.name))}</div>
       <div>
         <h3>${esc(t.name)} <span class="creds">${esc(t.credentials)}</span></h3>
         <p class="details">${esc(t.title)}, ${t.years} years of experience</p>
-        <p>${rating}</p>
+        <p class="rating-line">${rating}</p>
+        ${next}
         <ul class="tags">${tags}</ul>
         ${t.bio ? '<p>' + esc(t.bio) + '</p>' : ''}
         <p class="details">Speaks ${esc(t.languages.join(', '))}</p>

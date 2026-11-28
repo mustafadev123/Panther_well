@@ -39,21 +39,60 @@
       <div class="stat"><span class="stat-label">Therapists</span><span id="count_therapists" class="stat-value">-</span></div>
       <div class="stat"><span class="stat-label">Waiting for approval</span><span id="count_pending" class="stat-value">-</span></div>
       <div class="stat"><span class="stat-label">Support requests open</span><span id="count_support" class="stat-value">-</span></div>
+      <div class="stat"><span class="stat-label">Forum items to review</span><span id="count_moderation" class="stat-value">-</span></div>
     </section>
+
+    <!-- one tab per job; the address bar remembers the tab (#accounts, #support...) -->
+    <div class="tabs" role="tablist" aria-label="Admin sections">
+      <button class="tab" role="tab" id="tab_overview" aria-controls="panel_overview" aria-selected="true" data-tab="overview">Overview</button>
+      <button class="tab" role="tab" id="tab_support" aria-controls="panel_support" aria-selected="false" data-tab="support" tabindex="-1">Support <span id="badge_support" class="tab-badge" hidden></span></button>
+      <button class="tab" role="tab" id="tab_moderation" aria-controls="panel_moderation" aria-selected="false" data-tab="moderation" tabindex="-1">Moderation <span id="badge_moderation" class="tab-badge" hidden></span></button>
+      <button class="tab" role="tab" id="tab_accounts" aria-controls="panel_accounts" aria-selected="false" data-tab="accounts" tabindex="-1">Accounts</button>
+    </div>
+
+    <div id="panel_overview" class="tab-panel" role="tabpanel" aria-labelledby="tab_overview">
+      <!-- charts are drawn here by admin.js -->
+      <div id="overview_charts" class="chart-grid"></div>
 
     <!-- therapists who signed up and are waiting for a decision -->
     <section class="panel admin-section" aria-labelledby="pending_title">
       <h2 id="pending_title">Therapists waiting for approval</h2>
-      <div id="pending_list"></div>
+      <div id="pending_list" data-skeleton="1"></div>
     </section>
 
+    </div>
+
+    <div id="panel_support" class="tab-panel" role="tabpanel" aria-labelledby="tab_support" hidden>
     <!-- support requests from students: assign each one to a therapist -->
     <section class="panel admin-section" aria-labelledby="support_title">
       <h2 id="support_title">Support requests</h2>
       <p class="muted small">Most urgent first. Assigning a request lets that therapist see it and resolve it.</p>
-      <div id="support_list"></div>
+      <div id="support_list" data-skeleton="2"></div>
     </section>
 
+    </div>
+
+    <div id="panel_moderation" class="tab-panel" role="tabpanel" aria-labelledby="tab_moderation" hidden>
+      <!-- reported, crisis-flagged and hidden posts and comments, most pressing first -->
+      <section class="panel admin-section" aria-labelledby="mod_title">
+        <h2 id="mod_title">Moderation queue</h2>
+        <p class="muted small">Crisis-flagged items come first, then the most reported. Three reports hide an item automatically until you review it.</p>
+        <div id="mod_summary" class="mod-summary"></div>
+        <div id="mod_list" data-skeleton="2"></div>
+      </section>
+
+      <section class="panel admin-section" aria-labelledby="log_title">
+        <h2 id="log_title">Moderation log</h2>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th scope="col">When</th><th scope="col">Who</th><th scope="col">Action</th><th scope="col">On</th><th scope="col">Note</th></tr></thead>
+            <tbody id="mod_log"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <div id="panel_accounts" class="tab-panel" role="tabpanel" aria-labelledby="tab_accounts" hidden>
     <!-- every account, with role and status controls -->
     <section class="panel admin-section" aria-labelledby="users_title">
       <h2 id="users_title">All accounts</h2>
@@ -104,6 +143,7 @@
         </table>
       </div>
     </section>
+    </div>
   </main>
 
   <!-- small message that pops up after a change -->

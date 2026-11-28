@@ -38,18 +38,43 @@
       </p>
     </section>
 
-    <!-- summary numbers, filled in by wellness.js -->
-    <section class="stats" aria-label="Summary of your last 7 logs">
-      <div class="stat"><span class="stat-label">Wellness score (last 7)</span><span id="stat_score" class="stat-value">-</span></div>
-      <div class="stat"><span class="stat-label">Average sleep</span><span id="stat_sleep" class="stat-value">-</span></div>
-      <div class="stat"><span class="stat-label">Average exercise</span><span id="stat_exercise" class="stat-value">-</span></div>
-      <div class="stat"><span class="stat-label">Average stress</span><span id="stat_stress" class="stat-value">-</span></div>
+    <!-- the big score ring for the last 7 check-ins, with the averages next to it -->
+    <section class="panel score-hero" aria-labelledby="hero_title">
+      <div id="hero_ring" class="hero-ring"></div>
+      <div class="hero-side">
+        <h2 id="hero_title">Your last 7 check-ins</h2>
+        <div id="hero_spark"></div>
+        <dl class="hero-stats">
+          <div><dt>Average sleep</dt><dd id="stat_sleep">-</dd></div>
+          <div><dt>Average exercise</dt><dd id="stat_exercise">-</dd></div>
+          <div><dt>Average meditation</dt><dd id="stat_meditation">-</dd></div>
+          <div><dt>Average stress</dt><dd id="stat_stress">-</dd></div>
+        </dl>
+      </div>
     </section>
 
-    <!-- one bar per day, taller bar means a better score -->
+    <!-- line chart of one measure over 7 or 30 days; hover a day to see its values -->
     <section class="panel trend-panel" aria-labelledby="trend_title">
-      <h2 id="trend_title">Score trend</h2>
-      <div id="trend" class="trend"></div>
+      <div class="chart-head">
+        <h2 id="trend_title">Trend</h2>
+        <form id="chart_controls" class="chart-controls" aria-label="Chart options">
+          <label><span class="visually-hidden">Measure</span>
+            <select name="metric">
+              <option value="score">Wellness score</option>
+              <option value="sleep_hours">Sleep (hours)</option>
+              <option value="stress_level">Stress (1 to 10)</option>
+              <option value="exercise_minutes">Exercise (minutes)</option>
+              <option value="meditation_minutes">Meditation (minutes)</option>
+            </select>
+          </label>
+          <div class="segmented" role="group" aria-label="Time range">
+            <button type="button" data-range="7" aria-pressed="false">7 days</button>
+            <button type="button" data-range="30" aria-pressed="true">30 days</button>
+          </div>
+        </form>
+      </div>
+      <div id="trend" class="trend-chart"></div>
+      <p class="muted small">Days without a check-in leave a gap in the line. Every value is also listed under Your logs.</p>
     </section>
 
     <div class="layout">
@@ -64,25 +89,31 @@
             <input type="date" name="log_date" required>
           </label>
 
-          <label class="field">
-            <span>Sleep (hours)</span>
-            <input type="number" name="sleep_hours" min="0" max="24" step="0.5" required>
+          <!-- sliders: the score preview below updates as you drag -->
+          <label class="field slider-field">
+            <span>Sleep <output id="sleep_out">7</output> hours</span>
+            <input type="range" name="sleep_hours" min="0" max="14" step="0.5" value="7">
           </label>
 
-          <label class="field">
-            <span>Exercise (minutes)</span>
-            <input type="number" name="exercise_minutes" min="0" max="1440" step="1" value="0" required>
+          <label class="field slider-field">
+            <span>Exercise <output id="exercise_out">0</output> minutes</span>
+            <input type="range" name="exercise_minutes" min="0" max="180" step="5" value="0">
           </label>
 
-          <label class="field">
-            <span>Meditation (minutes)</span>
-            <input type="number" name="meditation_minutes" min="0" max="1440" step="1" value="0" required>
+          <label class="field slider-field">
+            <span>Meditation <output id="meditation_out">0</output> minutes</span>
+            <input type="range" name="meditation_minutes" min="0" max="60" step="1" value="0">
           </label>
 
-          <label class="field">
-            <span>Stress level: <output id="stress_out">5</output> out of 10</span>
+          <label class="field slider-field">
+            <span>Stress <output id="stress_out">5</output> out of 10</span>
             <input type="range" name="stress_level" min="1" max="10" step="1" value="5">
           </label>
+
+          <div class="preview" aria-live="polite">
+            <div id="preview_ring"></div>
+            <p class="muted small"><strong>Live score</strong> for this check-in. Full points at 7 to 9 h sleep, 30 min exercise, 10 min meditation.</p>
+          </div>
 
           <label class="field">
             <span>Notes (optional)</span>
@@ -102,7 +133,7 @@
         <section class="panel" aria-labelledby="share_title">
           <h2 id="share_title">Share with your therapist</h2>
           <p class="muted small">Nothing is shared unless you switch it on. You can stop at any time.</p>
-          <div id="share_list"></div>
+          <div id="share_list" data-skeleton="1"></div>
         </section>
       </aside>
 
@@ -110,7 +141,7 @@
       <section aria-labelledby="logs_title">
         <h2 id="logs_title" class="results-title">Your logs</h2>
         <p id="log_count" class="muted" aria-live="polite"></p>
-        <div id="logs"></div>
+        <div id="logs" data-skeleton="3"></div>
         <p id="empty_logs" class="empty" hidden>
           No logs yet. Add your first check-in with the form.
         </p>

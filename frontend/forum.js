@@ -13,6 +13,7 @@
 
 var posts = [];
 var logged_in = false;
+var is_admin = false;
 // posts whose comments are open, and the comments loaded for them
 var open_comments = {};
 // what the popup is doing: { mode: 'repost' | 'edit', post }
@@ -76,23 +77,43 @@ function post_card(p) {
   if (p.repost_of) {
     var o = p.repost_of;
     head = '<p class="repost-line">&#8635; ' + byline(p.author, p.author_role, p.created_at, p.edited) + ' reposted</p>';
-    content = (p.body ? '<p class="post-body">' + esc(p.body) + '</p>' : '') +
-      '<blockquote class="quoted-post"><p class="post-meta">' + byline(o.author, o.author_role, o.created_at, false) +
-      ' <span class="tag">' + esc(o.category) + '</span></p>' +
-      '<h3>' + esc(o.title) + '</h3><p class="post-body">' + esc(o.body) + '</p></blockquote>';
+    content = (p.body ? '<p class="post-body">' + esc(p.body) + '</p>' : '') + (o.hidden
+      ? '<blockquote class="quoted-post muted">' + pw_icon('eye_off', 16) + ' The original post is hidden while it is reviewed.</blockquote>'
+      : '<blockquote class="quoted-post"><p class="post-meta">' + byline(o.author, o.author_role, o.created_at, false) +
+        ' <span class="tag">' + esc(o.category) + '</span></p>' +
+        '<h3>' + esc(o.title) + '</h3><p class="post-body">' + esc(o.body) + '</p></blockquote>');
   } else {
     head = '<p class="post-meta">' + byline(p.author, p.author_role, p.created_at, p.edited) +
-           ' <span class="tag">' + esc(p.category) + '</span></p>';
+           ' <span class="tag">' + esc(p.category) + '</span>' +
+           (p.is_locked ? ' <span class="tag tag-lock">' + pw_icon('lock', 13) + 'Comments locked</span>' : '') + '</p>';
     content = '<h3>' + esc(p.title) + '</h3><p class="post-body">' + esc(p.body) + '</p>';
   }
+
+  // notes only the author or an admin can see
+  var banner = '';
+  if (p.is_hidden) banner += '<p class="mod-banner">' + pw_icon('eye_off', 16) + (is_admin
+    ? 'Hidden from students (' + (p.hidden_reason === 'reports' ? 'by reports' : 'by an admin') + ')'
+    : 'Hidden while GSU Wellness reviews it. Only you can see it right now.') + '</p>';
+  if (is_admin && p.crisis) banner += '<p class="mod-banner crisis">' + pw_icon('support', 16) + 'Crisis words detected. Check on this person.</p>';
+  if (is_admin && p.open_reports) banner += '<p class="mod-banner">' + pw_icon('flag', 16) + p.open_reports + (p.open_reports === 1 ? ' open report' : ' open reports') +
+    ' <a href="/admin.html#moderation">Review in the moderation queue</a></p>';
 
   var id = p.post_id;
   var owner = (p.mine ? '<button class="link-btn" type="button" data-edit="' + id + '">Edit</button>' : '') +
               (p.can_delete ? '<button class="link-btn danger-link" type="button" data-delete="' + id + '">Delete</button>' : '');
+  // anyone logged in can report someone else's post, once
+  if (logged_in && !p.mine && !is_admin)
+    owner = (p.reported ? '<span class="muted small">' + pw_icon('flag', 14) + ' Reported</span>'
+      : '<button class="link-btn" type="button" data-report="' + id + '">' + pw_icon('flag', 14) + ' Report</button>') + owner;
+  // admins can hide and lock in place (the queue has more options)
+  if (is_admin)
+    owner = '<button class="link-btn" type="button" data-mod="' + (p.is_hidden ? 'unhide' : 'hide') + '" data-type="post" data-id="' + id + '">' + (p.is_hidden ? 'Unhide' : 'Hide') + '</button>' +
+      (p.repost_of ? '' : '<button class="link-btn" type="button" data-mod="' + (p.is_locked ? 'unlock' : 'lock') + '" data-type="post" data-id="' + id + '">' + (p.is_locked ? 'Unlock' : 'Lock') + '</button>') + owner;
   var comments_open = Boolean(open_comments[id]);
 
   return `
-    <article class="post" data-post="${id}">
+    <article class="post${p.is_hidden ? ' is-hidden' : ''}" data-post="${id}">
+      ${banner}
       ${head}
       ${content}
       <div class="post-actions">
@@ -111,15 +132,26 @@ function post_card(p) {
 function comments_html(post_id) {
   var list = open_comments[post_id];
   if (list === 'loading') return '<p class="muted small">Loading comments...</p>';
+  var post = find_post(post_id) || {};
   var html = list.map(function (c) {
     var owner = (c.mine ? '<button class="link-btn" type="button" data-edit-comment="' + c.comment_id + '">Edit</button>' : '') +
                 (c.can_delete ? '<button class="link-btn danger-link" type="button" data-delete-comment="' + c.comment_id + '">Delete</button>' : '');
-    return '<div class="comment" data-comment="' + c.comment_id + '">' +
+    if (logged_in && !c.mine && !is_admin)
+      owner = (c.reported ? '<span class="muted small">Reported</span>'
+        : '<button class="link-btn" type="button" data-report-comment="' + c.comment_id + '">Report</button>') + owner;
+    if (is_admin)
+      owner = '<button class="link-btn" type="button" data-mod="' + (c.is_hidden ? 'unhide' : 'hide') + '" data-type="comment" data-id="' +
+              c.comment_id + '">' + (c.is_hidden ? 'Unhide' : 'Hide') + '</button>' + owner;
+    var note = c.is_hidden ? '<p class="mod-banner small">' + pw_icon('eye_off', 14) + (is_admin ? 'Hidden from students' : 'Hidden while it is reviewed') + '</p>' : '';
+    if (is_admin && c.crisis) note += '<p class="mod-banner crisis small">' + pw_icon('support', 14) + 'Crisis words detected</p>';
+    return '<div class="comment' + (c.is_hidden ? ' is-hidden' : '') + '" data-comment="' + c.comment_id + '">' + note +
            '<p class="post-meta">' + byline(c.author, c.author_role, c.created_at, c.edited) + ' ' + owner + '</p>' +
            '<p class="post-body">' + esc(c.body) + '</p></div>';
   }).join('') || '<p class="muted small">No comments yet.</p>';
 
-  if (logged_in)
+  if (post.is_locked && !is_admin)
+    html += '<p class="muted small">' + pw_icon('lock', 14) + ' Comments are locked on this conversation.</p>';
+  else if (logged_in)
     html += '<form class="comment-form" data-comment-form="' + post_id + '">' +
             '<label class="field"><span class="visually-hidden">Write a comment</span>' +
             '<textarea name="body" rows="2" maxlength="2000" placeholder="Write a supportive comment"></textarea></label>' +
@@ -128,6 +160,58 @@ function comments_html(post_id) {
   else
     html += '<p class="muted small"><a href="/login.html">Log in</a> to comment.</p>';
   return html;
+}
+
+/* ---------- reporting ---------- */
+
+var report_dialog = document.querySelector('#report_dialog');
+var report_form = document.querySelector('#report_form');
+var report_target = null; // { type: 'post' | 'comment', id }
+
+function open_report(type, id) {
+  report_target = { type: type, id: id };
+  report_form.reset();
+  document.querySelector('#report_error').textContent = '';
+  document.querySelector('#report_title').textContent = 'Report this ' + type;
+  report_dialog.showModal();
+}
+
+report_form.addEventListener('submit', function (event) {
+  event.preventDefault();
+  var reason = report_form.querySelector('[name=reason]:checked');
+  if (!reason) { document.querySelector('#report_error').textContent = 'Please pick a reason.'; return; }
+  var url = report_target.type === 'post' ? '/api/forum/posts/' + report_target.id + '/report' : '/api/forum/comments/' + report_target.id + '/report';
+  api('POST', url, { reason: reason.value, details: report_form.elements['details'].value })
+    .then(function (data) {
+      report_dialog.close();
+      // reporting self-harm also shows the crisis resources, in case the reporter needs to act
+      if (reason.value === 'self-harm') open_crisis(true);
+      show_toast(data.hidden ? 'Thanks. It is hidden until an admin reviews it.' : 'Thanks for reporting. An admin will review it.');
+      return refresh();
+    })
+    .catch(function (err) { document.querySelector('#report_error').textContent = err.message; });
+});
+
+document.querySelector('#report_cancel').addEventListener('click', function () { report_dialog.close(); });
+
+/* ---------- crisis resources ---------- */
+
+var crisis_dialog = document.querySelector('#crisis_dialog');
+
+// about_someone: true when the person reported someone else's post
+function open_crisis(about_someone) {
+  document.querySelector('#crisis_intro').textContent = about_someone
+    ? 'Thank you for looking out for someone. If you think they are in immediate danger, call 911. You can also share these with them:'
+    : 'Your post is up. It sounds like things might be really hard right now, and you do not have to handle that alone.';
+  crisis_dialog.showModal();
+}
+
+document.querySelector('#crisis_close').addEventListener('click', function () { crisis_dialog.close(); });
+
+// after a post, repost or comment is saved: if the server spotted crisis words, show the resources
+function after_save(data) {
+  if (data && data.crisis) open_crisis(false);
+  return data;
 }
 
 function render() {
@@ -153,6 +237,7 @@ function load_posts() {
     .then(function (data) {
       posts = data.posts;
       logged_in = data.loggedIn;
+      is_admin = data.isAdmin;
       post_form.hidden = !logged_in;
       document.querySelector('#guest_notice').hidden = logged_in;
       render();
@@ -187,6 +272,7 @@ post_form.addEventListener('submit', function (event) {
   api('POST', '/api/forum/posts', {
     title: el['title'].value, body: el['body'].value, category: el['category'].value, is_anonymous: el['is_anonymous'].checked
   })
+    .then(after_save)
     .then(function () { post_form.reset(); show_toast('Posted'); return refresh(); })
     .catch(function (err) { post_error.textContent = err.message; });
 });
@@ -229,7 +315,7 @@ dialog_form.addEventListener('submit', function (event) {
     ? api('POST', '/api/forum/posts/' + p.post_id + '/repost', body)
     : api('PUT', '/api/forum/posts/' + p.post_id, body);
   request
-    .then(function () { dialog.close(); show_toast(dialog_state.mode === 'repost' ? 'Reposted' : 'Post updated'); return refresh(); })
+    .then(function (data) { dialog.close(); after_save(data); show_toast(dialog_state.mode === 'repost' ? 'Reposted' : 'Post updated'); return refresh(); })
     .catch(function (err) { dialog_error.textContent = err.message; });
 });
 
@@ -239,6 +325,17 @@ posts_box.addEventListener('click', function (event) {
   var b = event.target.closest('button');
   if (!b) return;
   var get = function (name) { return Number(b.getAttribute(name)); };
+
+  if (b.hasAttribute('data-report')) { open_report('post', get('data-report')); return; }
+  if (b.hasAttribute('data-report-comment')) { open_report('comment', get('data-report-comment')); return; }
+  if (b.hasAttribute('data-mod')) {
+    var action = b.getAttribute('data-mod');
+    var labels = { hide: 'Hidden from students', unhide: 'Visible again', lock: 'Comments locked', unlock: 'Comments unlocked' };
+    api('PUT', '/api/admin/moderation/' + b.getAttribute('data-type') + '/' + get('data-id'), { action: action })
+      .then(function () { show_toast(labels[action]); return refresh(); })
+      .catch(function (err) { show_toast(err.message); });
+    return;
+  }
 
   if (b.hasAttribute('data-like')) {
     var lp = find_post(get('data-like'));
@@ -310,7 +407,7 @@ posts_box.addEventListener('submit', function (event) {
     ? api('PUT', '/api/forum/comments/' + form.getAttribute('data-save-comment'), body)
     : api('POST', '/api/forum/posts/' + form.getAttribute('data-comment-form') + '/comments', body);
   request
-    .then(function () { show_toast(form.hasAttribute('data-save-comment') ? 'Comment updated' : 'Comment added'); return refresh(); })
+    .then(function (data) { after_save(data); show_toast(form.hasAttribute('data-save-comment') ? 'Comment updated' : 'Comment added'); return refresh(); })
     .catch(function (err) { show_toast(err.message); });
 });
 
