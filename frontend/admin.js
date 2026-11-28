@@ -1,7 +1,7 @@
 /* ==========================================================
    admin.js
    Runs the admin dashboard. Talks to the /api/admin routes in
-   servermysqlsimple.js, which only answer for admin accounts.
+   backend/servermysqlsimple.js, which only answer for admin accounts.
      Read   -> GET    /api/admin/users
      Update -> PUT    /api/admin/users/:id   (role and status)
      Delete -> DELETE /api/admin/users/:id

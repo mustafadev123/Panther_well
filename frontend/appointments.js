@@ -3,7 +3,7 @@
    Runs the "Find a therapist" page: filtering, sorting, the
    booking popup, and the student's list of appointments.
    Everything comes from the database through these routes in
-   servermysqlsimple.js:
+   backend/servermysqlsimple.js:
      GET    /api/therapists               therapist cards
      GET    /api/therapists/:id/slots     open times for the popup
      GET    /api/appointments             Read the student's bookings

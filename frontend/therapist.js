@@ -1,7 +1,7 @@
 /* ==========================================================
    therapist.js
    Runs the therapist dashboard. Talks to the /api/therapist
-   routes in servermysqlsimple.js, which only answer for
+   routes in backend/servermysqlsimple.js, which only answer for
    therapist accounts.
      profile       GET / PUT    /api/therapist/profile
      weekly hours  GET / POST   /api/therapist/availability

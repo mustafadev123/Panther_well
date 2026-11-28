@@ -1,7 +1,7 @@
 /* ==========================================================
    wellness.js
    Runs the wellness tracker page. Every change goes through
-   the /api/wellness routes in servermysqlsimple.js, which save
+   the /api/wellness routes in backend/servermysqlsimple.js, which save
    it in the wellness_logs table in MySQL.
      Create -> POST   /api/wellness
      Read   -> GET    /api/wellness

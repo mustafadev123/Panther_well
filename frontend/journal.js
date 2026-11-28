@@ -1,7 +1,7 @@
 /* ==========================================================
    journal.js
    Runs the private journal page. Every change goes through the
-   /api/journal routes in servermysqlsimple.js, which save it in
+   /api/journal routes in backend/servermysqlsimple.js, which save it in
    the journal_entries table.
      Create -> POST   /api/journal
      Read   -> GET    /api/journal

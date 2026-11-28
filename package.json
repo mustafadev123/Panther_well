@@ -2,9 +2,9 @@
   "name": "pantherwell",
   "version": "1.0.0",
   "description": "PantherWell site with a MySQL connection test",
-  "main": "servermysqlsimple.js",
+  "main": "backend/servermysqlsimple.js",
   "scripts": {
-    "start": "node --env-file-if-exists=.env servermysqlsimple.js"
+    "start": "node --env-file-if-exists=.env backend/servermysqlsimple.js"
   },
   "dependencies": {
     "express": "^4.21.2",

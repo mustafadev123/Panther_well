@@ -1,5 +1,5 @@
 -- Creates the PantherWell database, a users table, and some dummy data.
--- Run with: mysql -u root -p < database/pantherwell.sql
+-- Run from the project folder with: mysql -u root -p < backend/database/pantherwell.sql
 
 CREATE DATABASE IF NOT EXISTS pantherwell;
 USE pantherwell;

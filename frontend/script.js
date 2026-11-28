@@ -70,7 +70,7 @@ retrieve_theme();
    open each page; this only decides which links to show.
    ---------------------------------------------------------- */
 
-// the main links for each kind of visitor (servermysqlsimple.js has the same lists for /profile)
+// the main links for each kind of visitor (backend/servermysqlsimple.js has the same lists for /profile)
 var NAV_LINKS = {
   student: [['/index.html', 'Home'], ['/appointments.html', 'Therapists'], ['/wellness.html', 'Wellness'],
             ['/journal.html', 'Journal'], ['/events.html', 'Events'], ['/forum.html', 'Forum'], ['/support.html', 'Support']],

@@ -1,5 +1,6 @@
 const express = require("express"); //imports the express module
 const crypto = require("crypto"); //built in module, used to hash passwords
+const path = require("path"); //built in module, builds file paths that work on any computer
 const session = require("express-session"); //remembers who is logged in between pages
 const app = express(); //creates the express application object
 app.use(express.urlencoded({ extended: true })); //lets us read form fields from req.body
@@ -115,9 +116,11 @@ app.use(function(req, res, next)
 });
 
 //index: false so "/" uses the redirect above instead of serving index.html directly
-app.use(express.static("public", { index: false }));//register public as the directory for static files
+//the pages, scripts and styles live in ../frontend; __dirname is this backend folder,
+//so this works no matter which folder the server is started from
+app.use(express.static(path.join(__dirname, "..", "frontend"), { index: false }));
 
-//settings for pbkdf2, the seed data in database/pantherwell.sql uses the same ones
+//settings for pbkdf2, the seed data in backend/database/pantherwell.sql uses the same ones
 const hashRounds = 100000;
 const hashLength = 64; //64 bytes, which is 128 hex characters
 
@@ -324,7 +327,7 @@ app.get("/me", function(req, res)
 });
 
 //the main links for each role, used on pages the server builds (like the profile page)
-//(public/script.js has the same lists for the static pages)
+//(frontend/script.js has the same lists for the static pages)
 const navByRole = {
 	student: [["/index.html", "Home"], ["/appointments.html", "Therapists"], ["/wellness.html", "Wellness"], ["/journal.html", "Journal"],
 		["/events.html", "Events"], ["/forum.html", "Forum"], ["/support.html", "Support"]],
