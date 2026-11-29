@@ -76,6 +76,28 @@ function render_counts() {
     count(function (u) { return u.role === 'therapist' && u.status === 'pending'; });
 }
 
+// Georgia's official licence lookup (Secretary of State); other states have their own board sites
+var GA_LOOKUP = 'https://verify.sos.ga.gov/verification/';
+
+// true for gsu.edu and its sub-domains, like student.gsu.edu
+function is_gsu_email(email) {
+  return /@([a-z0-9-]+\.)*gsu\.edu$/i.test(email || '');
+}
+
+// what the admin checks before approving: the licence, where to verify it, and the e-mail domain
+function license_checks(u) {
+  var license = u.license_number
+    ? '<span class="check-item">Licence: <strong>' + esc(u.license_type) + ' ' + esc(u.license_number) + '</strong> (' + esc(u.license_state) + ')</span>' +
+      (u.license_state === 'GA'
+        ? '<a class="check-item" href="' + GA_LOOKUP + '" target="_blank" rel="noopener">Look it up on the Georgia licence site</a>'
+        : '<span class="check-item muted">Check it with the ' + esc(u.license_state) + ' licensing board</span>')
+    : '<span class="check-item check-bad">No licence on file, cannot be approved</span>';
+  var email = is_gsu_email(u.email)
+    ? '<span class="check-item check-good">GSU e-mail address</span>'
+    : '<span class="check-item check-warn">Not a GSU e-mail address</span>';
+  return '<div class="license-checks">' + license + email + '</div>';
+}
+
 // the list of therapists waiting for a decision, each with Approve and Reject buttons
 function render_pending() {
   var waiting = users.filter(function (u) { return u.role === 'therapist' && u.status === 'pending'; });
@@ -90,6 +112,7 @@ function render_pending() {
           <strong>${esc(full_name(u))}</strong>
           <span class="muted">@${esc(u.username)}</span><br>
           <span class="muted">${esc(u.email)} &middot; signed up ${nice_date(u.joined)}</span>
+          ${license_checks(u)}
         </div>
         <div class="row-actions">
           <button class="primary-btn" type="button" data-approve="${u.user_id}">Approve</button>

@@ -70,7 +70,7 @@ Visitors who aren't logged in can read events and the forum. Everything else nee
 - Support requests assigned to you, which you resolve with a note.
 
 ### Admins
-- An **Overview** tab with charts (new accounts and bookings per week, open support by urgency) and therapists waiting for approval.
+- An **Overview** tab with charts (new accounts and bookings per week, open support by urgency) and therapists waiting for approval. Each one shows their licence, a link to Georgia's official licence lookup, and whether their e-mail is a GSU address.
 - A **Support** tab to assign requests to a therapist.
 - A **Moderation** tab with the queue of reported and crisis-flagged forum posts, plus a log of every action.
 - An **Accounts** tab to search, change roles and status, or delete.
@@ -116,7 +116,8 @@ Visitors who aren't logged in can read events and the forum. Everything else nee
 │   ├── support.html / .js        support requests
 │   ├── therapist.html / .js      therapist dashboard
 │   ├── admin.html / .js          admin dashboard
-│   └── login.html, register.html
+│   ├── register.html / .js       sign-up (shows the licence fields for therapists)
+│   └── login.html
 ├── .env.example                  template for your private settings
 ├── package.json
 └── README.md
@@ -179,6 +180,12 @@ Every sample password is `pass123`, except the admin's.
 
 New sign-ups choose **Student** (active straight away) or **Therapist** (pending until an admin approves). Nobody can sign up as an admin.
 
+**Therapist licence check:**
+- Therapists must give their licence type (LPC, LAPC, LCSW, LMSW, LMFT, Psychologist or Psychiatrist), licence number and issuing state when they sign up. The server checks all three.
+- One licence can only belong to one account. A unique key on the licence columns enforces this, so someone can't sign up again with a real therapist's licence.
+- The admin verifies the licence with the state board before approving. The server refuses to make any therapist active without a licence on file.
+- The sample therapists' licence numbers are made up.
+
 ---
 
 ## How login and roles work
@@ -208,7 +215,7 @@ The database has 17 tables. Every child table uses `ON DELETE CASCADE`, so delet
 
 | Table | Holds |
 |---|---|
-| `users` | accounts, password hash and salt, role, status (active / pending / rejected / disabled) |
+| `users` | accounts, password hash and salt, role, status (active / pending / rejected / disabled), therapist licence (type, number, state; unique) |
 | `wellness_logs` | one check-in per student per day |
 | `journal_entries` | private journal entries |
 | `therapist_profiles` | public profile (topics and session types use MySQL `SET` columns) |
@@ -319,6 +326,7 @@ All routes return JSON. "Login" means 401 without a session; a listed role means
 - **Sessions:** the session id is regenerated at login, and the cookie is `httpOnly` and `SameSite=Lax`.
 - **Caching:** private pages are sent with `Cache-Control: no-store`, so the back button doesn't show them after logging out.
 - **Admins:** an admin can't change, disable or delete their own account.
+- **Therapists:** a therapist can't log in, appear in the therapist list or be booked until an admin approves them, and approval needs a licence on file.
 - **Event links:** must be `http(s)` links, so a `javascript:` link can't be added.
 
 ---

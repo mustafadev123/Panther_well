@@ -37,7 +37,14 @@ CREATE TABLE users (
 	-- active can log in, pending is a therapist waiting for an admin,
 	-- rejected is a therapist the admin turned down, disabled is blocked by an admin
 	status     ENUM('active', 'pending', 'rejected', 'disabled') NOT NULL DEFAULT 'active',
-	created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+	-- therapists give their professional licence when they sign up, so the admin can check it
+	-- before approving them; students leave these empty
+	license_type   VARCHAR(12),
+	license_number VARCHAR(20),
+	license_state  CHAR(2),
+	created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+	-- one licence can only belong to one account (empty values never clash)
+	UNIQUE KEY one_account_per_license (license_state, license_type, license_number)
 );
 
 -- dummy users, the password for all of them is pass123 (admin123 for admin)
@@ -51,8 +58,8 @@ INSERT INTO users (username, first_name, last_name, email, password, salt, role)
 ('admin', 'Admin', 'User', 'admin@pantherwell.org', '448563e61af31213258b6afa5fe29308d247ef211963752b85a7f1ecf923c3e57bf2a3979673a9a439561f092603c8287dc6f47119a607358a80e63d690c42ff', '27b4468fa12f5f0d4d069712d914ebf1', 'admin');
 
 -- a therapist who signed up but has not been approved yet, so the admin page has something to approve
-INSERT INTO users (username, first_name, last_name, email, password, salt, role, status) VALUES
-('kwilliams', 'Keisha', 'Williams', 'kwilliams@pantherwell.org', 'd0848f842966ab0b3c8145f138491f348f6f49c0aec833f403b1685b1431e12fd68b4739b405d5084c277f8ac6c864e157f2b306b33b0b5813538a28b451ef6e', 'e75c17cdec599c9859b6fb139c71bdd9', 'therapist', 'pending');
+INSERT INTO users (username, first_name, last_name, email, password, salt, role, status, license_type, license_number, license_state) VALUES
+('kwilliams', 'Keisha', 'Williams', 'kwilliams@gsu.edu', 'd0848f842966ab0b3c8145f138491f348f6f49c0aec833f403b1685b1431e12fd68b4739b405d5084c277f8ac6c864e157f2b306b33b0b5813538a28b451ef6e', 'e75c17cdec599c9859b6fb139c71bdd9', 'therapist', 'pending', 'LPC', 'LPC-018734', 'GA');
 
 -- one row per student per day: sleep, exercise, meditation and stress
 -- deleting a user also deletes their logs (ON DELETE CASCADE)
@@ -92,6 +99,17 @@ INSERT INTO users (username, first_name, last_name, email, password, salt, role,
 ('shaddad', 'Samir', 'Haddad', 'shaddad@pantherwell.org', 'd0848f842966ab0b3c8145f138491f348f6f49c0aec833f403b1685b1431e12fd68b4739b405d5084c277f8ac6c864e157f2b306b33b0b5813538a28b451ef6e', 'e75c17cdec599c9859b6fb139c71bdd9', 'therapist', 'active'),
 ('praman', 'Priya', 'Raman', 'praman@pantherwell.org', 'd0848f842966ab0b3c8145f138491f348f6f49c0aec833f403b1685b1431e12fd68b4739b405d5084c277f8ac6c864e157f2b306b33b0b5813538a28b451ef6e', 'e75c17cdec599c9859b6fb139c71bdd9', 'therapist', 'active'),
 ('lfernandez', 'Lucia', 'Fernandez', 'lfernandez@pantherwell.org', 'd0848f842966ab0b3c8145f138491f348f6f49c0aec833f403b1685b1431e12fd68b4739b405d5084c277f8ac6c864e157f2b306b33b0b5813538a28b451ef6e', 'e75c17cdec599c9859b6fb139c71bdd9', 'therapist', 'active');
+
+-- sample licences for the approved therapists (made-up numbers, all in Georgia)
+UPDATE users u JOIN (
+	SELECT 'ecarter' AS username, 'LCSW' AS t, 'CSW-004521' AS n
+	UNION ALL SELECT 'dnguyen', 'Psychologist', 'PSY-003318'
+	UNION ALL SELECT 'aokafor', 'Psychologist', 'PSY-004102'
+	UNION ALL SELECT 'shaddad', 'LPC', 'LPC-011207'
+	UNION ALL SELECT 'praman', 'LMFT', 'MFT-002954'
+	UNION ALL SELECT 'lfernandez', 'LPC', 'LPC-015630'
+) l ON l.username = u.username
+SET u.license_type = l.t, u.license_number = l.n, u.license_state = 'GA';
 
 -- the public profile students see, one row per therapist
 -- SET columns can hold any mix of the listed values, like 'Anxiety,Sleep'

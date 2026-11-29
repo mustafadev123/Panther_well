@@ -3027,3 +3027,44 @@ h1, h2, h3 {
 .meter-fill {
   min-width: 0;
 }
+
+/* ---------- therapist licence (register page and admin approvals) ---------- */
+.license-fields {
+  margin: 0 0 1rem;
+  padding: 0.9rem 1rem 0.2rem;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  min-width: 0;
+}
+
+.license-fields legend {
+  padding: 0 0.35rem;
+  font-weight: 600;
+}
+
+.license-fields > p {
+  margin-top: 0;
+}
+
+.license-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.5rem;
+  margin-top: 0.45rem;
+  font-size: 0.85rem;
+}
+
+.check-item {
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  background: var(--tag-bg);
+  color: var(--text-color);
+}
+
+a.check-item {
+  color: var(--accent);
+}
+
+.check-good { color: var(--good); }
+.check-warn { color: var(--fair); }
+.check-bad { color: var(--low); font-weight: 600; }

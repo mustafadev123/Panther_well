@@ -185,6 +185,12 @@ function messagePage(title, message, linkHref, linkText, autoRedirect)
 }
 
 //register.html posts here
+//licence types a therapist can sign up with, and the US states (plus DC) that issue them
+const licenseTypes = ["LPC", "LAPC", "LCSW", "LMSW", "LMFT", "Psychologist", "Psychiatrist"];
+const licenseStates = ["AL","AK","AZ","AR","CA","CO","CT","DE","DC","FL","GA","HI","ID","IL","IN","IA","KS","KY","LA",
+	"ME","MD","MA","MI","MN","MS","MO","MT","NE","NV","NH","NJ","NM","NY","NC","ND","OH","OK","OR","PA","RI","SC",
+	"SD","TN","TX","UT","VT","VA","WA","WV","WI","WY"];
+
 app.post("/register", function(req, res)
 {
 	//trim so " bob" and "bob" count as the same name
@@ -207,6 +213,24 @@ app.post("/register", function(req, res)
 		return res.status(400).send(messagePage("Registration failed",
 			"Please choose student or therapist.", "register.html", "Back to register"));
 
+	//therapists must give a professional licence that the admin can look up before approving them
+	let license = { type: null, number: null, state: null };
+	if(accountType === "therapist")
+	{
+		license.type = String(req.body.license_type || "");
+		license.number = String(req.body.license_number || "").trim().toUpperCase();
+		license.state = String(req.body.license_state || "").toUpperCase();
+		if(!licenseTypes.includes(license.type))
+			return res.status(400).send(messagePage("Registration failed",
+				"Please choose your licence type.", "register.html", "Back to register"));
+		if(!/^[A-Z0-9-]{3,20}$/.test(license.number))
+			return res.status(400).send(messagePage("Registration failed",
+				"Please enter your licence number as it appears on your licence (3 to 20 letters, numbers or dashes).", "register.html", "Back to register"));
+		if(!licenseStates.includes(license.state))
+			return res.status(400).send(messagePage("Registration failed",
+				"Please choose the state that issued your licence.", "register.html", "Back to register"));
+	}
+
 	//therapists wait for an admin to check them before they can log in
 	let status = accountType === "therapist" ? "pending" : "active";
 
@@ -215,13 +239,20 @@ app.post("/register", function(req, res)
 	let hashedPass = hashPassword(plainPass, salt);
 
 	//the ? placeholders keep user input out of the sql itself
-	let sql = `INSERT INTO users (username, first_name, last_name, email, password, salt, role, status)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`;
-	conn.query(sql, [username, firstName, lastName, email, hashedPass, salt, accountType, status], function(err, result)
+	let sql = `INSERT INTO users (username, first_name, last_name, email, password, salt, role, status,
+			license_type, license_number, license_state)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+	conn.query(sql, [username, firstName, lastName, email, hashedPass, salt, accountType, status,
+		license.type, license.number, license.state], function(err, result)
 	{
 		if(err)
 		{
-			//ER_DUP_ENTRY means the username or e-mail is already in the table
+			//the same licence cannot be used for two accounts
+			if(err.code === "ER_DUP_ENTRY" && String(err.sqlMessage).includes("one_account_per_license"))
+				return res.status(409).send(messagePage("Registration failed",
+					"That licence is already linked to another PantherWell account. Please contact GSU Wellness if you think this is a mistake.",
+					"register.html", "Back to register"));
+			//otherwise ER_DUP_ENTRY means the username or e-mail is already in the table
 			if(err.code === "ER_DUP_ENTRY")
 				return res.status(409).send(messagePage("Registration failed",
 					"That username or e-mail is already registered.", "register.html", "Try again"));
@@ -588,6 +619,7 @@ app.delete("/api/wellness/:id", requireRole("student"), function(req, res)
 app.get("/api/admin/users", requireRole("admin"), function(req, res)
 {
 	let sql = `SELECT user_id, username, first_name, last_name, email, role, status,
+		license_type, license_number, license_state,
 		DATE_FORMAT(created_at, '%Y-%m-%d') AS joined FROM users ORDER BY created_at DESC, user_id DESC`;
 	conn.query(sql, function(err, rows)
 	{
@@ -615,16 +647,25 @@ app.put("/api/admin/users/:id", requireRole("admin"), function(req, res)
 	if(!statuses.includes(status))
 		return res.status(400).json({ error: "Status must be active, pending, rejected or disabled." });
 
-	conn.query("UPDATE users SET role = ?, status = ? WHERE user_id = ?", [role, status, id], function(err, result)
+	//an active therapist must have a licence on file, so nobody can be approved without one
+	let sql = `UPDATE users SET role = ?, status = ? WHERE user_id = ?
+		AND NOT (? = 'therapist' AND ? = 'active' AND license_number IS NULL)`;
+	conn.query(sql, [role, status, id, role, status], function(err, result)
 	{
 		if(err)
 		{
 			console.log("There was an error updating a user", err);
 			return res.status(500).json({ error: "Could not update that user. Please try again." });
 		}
-		if(result.affectedRows === 0)
-			return res.status(404).json({ error: "That user was not found." });
-		res.json({ updated: true });
+		if(result.affectedRows > 0)
+			return res.json({ updated: true });
+		//nothing changed: either the user does not exist, or a therapist has no licence
+		conn.query("SELECT 1 FROM users WHERE user_id = ?", [id], function(err, rows)
+		{
+			if(!err && rows.length > 0)
+				return res.status(400).json({ error: "A therapist needs a licence on file before they can be active." });
+			res.status(404).json({ error: "That user was not found." });
+		});
 	});
 });
 
