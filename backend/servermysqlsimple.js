@@ -17,9 +17,11 @@ app.use(session({
 
 const mysql = require("mysql2"); //uses new mysql package
 //set ROOTPASS if your root user has a password, otherwise it stays blank
-const conn = mysql.createConnection(
+//a pool opens a fresh connection if MySQL closes an idle one, so the site never crashes after a quiet spell
+const conn = mysql.createPool(
 {host:"localhost",user:"root",password:process.env.ROOTPASS || "",database:"pantherwell",port:3306,
- decimalNumbers:true}); //decimalNumbers gives us 7.5 instead of the string "7.5" for DECIMAL columns
+
+ decimalNumbers:true, connectionLimit:10, enableKeepAlive:true}); //decimalNumbers gives us 7.5 instead of the string "7.5" for DECIMAL columns
 
 /* ----------------------------------------------------------
    Roles: every user is a student, a therapist or an admin.
@@ -124,7 +126,7 @@ app.use(express.static(path.join(__dirname, "..", "frontend"), { index: false })
 const hashRounds = 100000;
 const hashLength = 64; //64 bytes, which is 128 hex characters
 
-conn.connect(function(err)
+conn.query("SELECT 1", function(err) //quick test that the database is reachable
 {
 	if(err)
 		console.log("Couldnt connect to MySQL",err);
