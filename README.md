@@ -36,6 +36,7 @@ Visitors who aren't logged in can read events and the forum. Everything else nee
 - [AI session summaries](#ai-session-summaries)
 - [Security notes](#security-notes)
 - [Assignment requirements](#assignment-requirements)
+- [Rubric checklist with screenshots](#rubric-checklist-with-screenshots)
 
 ---
 
@@ -118,6 +119,7 @@ Visitors who aren't logged in can read events and the forum. Everything else nee
 │   ├── admin.html / .js          admin dashboard
 │   ├── register.html / .js       sign-up (shows the licence fields for therapists)
 │   └── login.html
+├── docs/screenshots/             screenshots for the rubric checklist
 ├── .env.example                  template for your private settings
 ├── package.json
 └── README.md
@@ -345,3 +347,83 @@ All routes return JSON. "Login" means 401 without a session; a listed role means
 | No add, change or delete without logging in | every write route returns 401 without a session, and private pages redirect to login |
 
 **To show it in a demo:** log out, then try to like a forum post (the server answers "You must be logged in to do that.") or open `/journal.html` (you're redirected to the login page).
+
+---
+
+## Rubric checklist with screenshots
+
+Each rubric item, where it is in the app, and a screenshot taken from the running site. The CRUD steps use the **Journal** as the example: logged in as the sample student `ppatel4` (Priya), one entry is created, read, updated and deleted. The same create, read, update and delete also work for wellness check-ins, forum posts and comments, bookings, events and support requests.
+
+| Rubric item | Points | Covered by |
+|---|---|---|
+| Pages to create, update and read are hidden before login | 10 | [1](#1-pages-are-locked-before-login) |
+| Creating new content | 20 | [2](#2-create) |
+| Reading content | 20 | [3](#3-read) |
+| Updating content | 20 | [4](#4-update) |
+| Deleting content | 20 | [5](#5-delete) |
+| Styled with CSS | 5 | [6](#6-styled-with-css) |
+| Logout link | 5 | [7](#7-logout-link) |
+
+### 1. Pages are locked before login
+
+Opening any private page (`/index.html`, `/wellness.html`, `/journal.html`, `/appointments.html`, `/support.html`, `/therapist.html`, `/admin.html`) without logging in sends you to the login page. Below is what you get when you open `/journal.html` while logged out. Visitors only see **Events, Forum, Log in and Register** in the menu.
+
+![Opening the journal while logged out lands on the login page](docs/screenshots/01-locked-before-login.png)
+
+The server checks this too, not just the page. Without a login, every add, change or delete request is refused:
+
+```
+GET    /journal.html          -> 302 redirect to /login.html
+POST   /api/journal           -> 401 "You must be logged in to do that."
+PUT    /api/journal/1         -> 401
+DELETE /api/journal/1         -> 401
+POST   /api/forum/posts       -> 401
+PUT    /api/forum/posts/1     -> 401
+DELETE /api/forum/posts/1     -> 401
+```
+
+The forum and events pages can be **read** by visitors so students can see what's going on before they sign up. Nothing can be created, changed or deleted there without logging in: the new-post form is hidden and replaced by a "You can read everything here. Log in or create an account to post, comment, like or repost." notice, and there are no edit or delete buttons.
+
+![The forum for a visitor: read only, with no post form](docs/screenshots/02-forum-visitor-read-only.png)
+
+### 2. Create
+
+After logging in, the menu shows the user's name ("Hi, Priya") and the **Log out** link.
+
+![Logged in: the menu shows the user's name and the Log out link](docs/screenshots/03-logged-in-name-and-logout.png)
+
+On the Journal page, the student fills in the **New entry** form (title, mood and text) and presses **Save entry**. This sends `POST /api/journal`, which inserts a row into the `journal_entries` table.
+
+![Filling in the new entry form](docs/screenshots/04-create-entry.png)
+
+### 3. Read
+
+The new entry appears straight away under **Your entries**, loaded from the database with `GET /api/journal`. Each student only sees their own entries.
+
+![The saved entry shown in the list](docs/screenshots/05-read-entry-in-list.png)
+
+### 4. Update
+
+Pressing **Edit** on an entry loads it back into the form, now titled **Edit entry**, with an **Update entry** button. Here the title and text are changed.
+
+![Editing the entry](docs/screenshots/06-update-entry.png)
+
+**Update entry** sends `PUT /api/journal/:id`. The list then shows the new title and text, and an "Entry updated" message appears.
+
+![The entry after the update](docs/screenshots/07-entry-updated.png)
+
+### 5. Delete
+
+Pressing **Delete** asks "Delete "…"? This cannot be undone." and, once confirmed, sends `DELETE /api/journal/:id`. The entry is removed from the database and the list, and an "Entry deleted" message appears.
+
+![The entry has been deleted](docs/screenshots/08-entry-deleted.png)
+
+### 6. Styled with CSS
+
+Every page uses one stylesheet, `frontend/styles.css`, with all colours kept as CSS variables. The moon/sun button in the top right switches between light mode (screenshots above) and dark mode, and the choice is remembered. The layout also adapts to phone screens.
+
+![The home page in dark mode](docs/screenshots/09-css-dark-mode.png)
+
+### 7. Logout link
+
+Once logged in, **Log out** is always in the top menu, on every page (see screenshots 3 to 9). It goes to `/logout`, which ends the session and returns to the login page. After that the private pages are locked again: opening `/journal.html` goes back to the login page shown in screenshot 1.
